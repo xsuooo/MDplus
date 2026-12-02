@@ -1,6 +1,8 @@
 node_modules/
 dist/
 .audit/
+.ecc/
+.golutra/
 coverage/
 _backup/
 src-tauri/target/
