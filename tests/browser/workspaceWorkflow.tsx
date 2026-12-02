@@ -238,6 +238,103 @@ export async function runWorkspaceRegression(testCase: WorkspaceCase): Promise<s
       const scrollerRect = scroller.getBoundingClientRect();
       const headingRect = heading.getBoundingClientRect();
       const tableRect = table.getBoundingClientRect();
+
+      // 1. Small click jitter (< 10px) in blank space must not trigger marquee or select text.
+      const jitterX = scrollerRect.left + 12;
+      const jitterY = Math.max(scrollerRect.top + 8, headingRect.top);
+      scroller.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          pointerType: 'mouse',
+          pointerId: 1,
+          clientX: jitterX,
+          clientY: jitterY,
+        }),
+      );
+      document.dispatchEvent(
+        new PointerEvent('pointermove', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          pointerType: 'mouse',
+          pointerId: 1,
+          clientX: jitterX + 5,
+          clientY: jitterY + 4,
+        }),
+      );
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      check(
+        !document.querySelector('.md-image-marquee'),
+        'Small click jitter unexpectedly triggered the marquee',
+      );
+      document.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 0,
+          pointerType: 'mouse',
+          pointerId: 1,
+          clientX: jitterX + 5,
+          clientY: jitterY + 4,
+        }),
+      );
+
+      // 2. Dragging in empty whitespace to the right of a short heading must not select text.
+      const headingRange = document.createRange();
+      headingRange.selectNodeContents(heading.firstChild!);
+      const headingTextRect = headingRange.getBoundingClientRect();
+      const emptyStartX = Math.min(scrollerRect.right - 60, headingTextRect.right + 40);
+      const emptyEndX = Math.min(scrollerRect.right - 12, emptyStartX + 48);
+      scroller.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          pointerType: 'mouse',
+          pointerId: 2,
+          clientX: emptyStartX,
+          clientY: headingTextRect.top,
+        }),
+      );
+      document.dispatchEvent(
+        new PointerEvent('pointermove', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          pointerType: 'mouse',
+          pointerId: 2,
+          clientX: emptyEndX,
+          clientY: headingTextRect.bottom,
+        }),
+      );
+      await until(() => document.querySelector('.md-image-marquee'));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      check(
+        (window.getSelection()?.toString() ?? '').trim() === '',
+        `Dragging in empty whitespace unexpectedly selected text: ${JSON.stringify(window.getSelection()?.toString())}`,
+      );
+      document.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 0,
+          pointerType: 'mouse',
+          pointerId: 2,
+          clientX: emptyEndX,
+          clientY: headingTextRect.bottom,
+        }),
+      );
+      await until(() => !document.querySelector('.md-image-marquee'));
+
+      // 3. Deliberate marquee drag from blank margin across heading + table selects text cleanly.
       const fromX = scrollerRect.left + 8;
       const fromY = Math.max(scrollerRect.top + 4, headingRect.top - 4);
       const toX = Math.min(scrollerRect.right - 8, tableRect.right + 12);
@@ -250,7 +347,7 @@ export async function runWorkspaceRegression(testCase: WorkspaceCase): Promise<s
           button: 0,
           buttons: 1,
           pointerType: 'mouse',
-          pointerId: 1,
+          pointerId: 3,
           clientX: fromX,
           clientY: fromY,
         }),
@@ -262,7 +359,7 @@ export async function runWorkspaceRegression(testCase: WorkspaceCase): Promise<s
           button: 0,
           buttons: 1,
           pointerType: 'mouse',
-          pointerId: 1,
+          pointerId: 3,
           clientX: toX,
           clientY: toY,
         }),
@@ -281,7 +378,7 @@ export async function runWorkspaceRegression(testCase: WorkspaceCase): Promise<s
           button: 0,
           buttons: 0,
           pointerType: 'mouse',
-          pointerId: 1,
+          pointerId: 3,
           clientX: toX,
           clientY: toY,
         }),
@@ -292,7 +389,7 @@ export async function runWorkspaceRegression(testCase: WorkspaceCase): Promise<s
         selectedAfterRelease.includes('First Doc'),
         `Marquee text selection did not persist after release: ${JSON.stringify(selectedAfterRelease)}`,
       );
-      return `${testCase}: marquee box from blank margin selected text cleanly`;
+      return `${testCase}: marquee ignores jitter/empty whitespace and selects covered text cleanly`;
     }
 
     // workspace-copy-rich-text
