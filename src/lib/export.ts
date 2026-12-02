@@ -355,7 +355,14 @@ const RICH_INLINE_STYLES: Record<string, string> = {
   img: 'max-width:100%;height:auto;border-radius:4px;',
 };
 
-function extractStructuredPlainText(node: Node): string {
+function directTaskCheckbox(item: HTMLElement): HTMLInputElement | null {
+  for (const input of item.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
+    if (input.closest('li') === item) return input;
+  }
+  return null;
+}
+
+function extractStructuredPlainText(node: Node, listDepth = 0): string {
   if (node.nodeType === Node.TEXT_NODE) {
     return node.textContent ?? '';
   }
@@ -383,7 +390,7 @@ function extractStructuredPlainText(node: Node): string {
         })
         .map((cell) =>
           Array.from(cell.childNodes)
-            .map(extractStructuredPlainText)
+            .map((child) => extractStructuredPlainText(child, listDepth))
             .join('')
             .replace(/\s+/g, ' ')
             .trim(),
@@ -393,20 +400,51 @@ function extractStructuredPlainText(node: Node): string {
     return rows.length ? `\n\n${rows.join('\n')}\n\n` : '';
   }
   if (tag === 'ul' || tag === 'ol') {
+    const startAttr = Number.parseInt(el.getAttribute('start') ?? '1', 10);
+    const start = Number.isFinite(startAttr) ? startAttr : 1;
+    const indent = '  '.repeat(listDepth);
     const items = Array.from(el.children)
-      .filter((child) => child.tagName.toLowerCase() === 'li')
-      .map((item) =>
-        Array.from(item.childNodes)
-          .map(extractStructuredPlainText)
-          .join('')
-          .replace(/\n{2,}/g, '\n')
-          .trim(),
-      )
+      .filter((child): child is HTMLElement => child.tagName.toLowerCase() === 'li')
+      .map((item, index) => {
+        const dataChecked = item.getAttribute('data-checked');
+        const checkbox = directTaskCheckbox(item);
+        const marker =
+          dataChecked === 'true' || dataChecked === 'false'
+            ? `- [${dataChecked === 'true' ? 'x' : ' '}] `
+            : checkbox
+              ? `- [${checkbox.checked || checkbox.hasAttribute('checked') ? 'x' : ' '}] `
+              : tag === 'ol'
+                ? `${start + index}. `
+                : '- ';
+        const parts: string[] = [];
+        for (const child of Array.from(item.childNodes)) {
+          if (child.nodeType === Node.ELEMENT_NODE) {
+            const childTag = (child as HTMLElement).tagName.toLowerCase();
+            if (childTag === 'ul' || childTag === 'ol') {
+              const nested = extractStructuredPlainText(child, listDepth + 1).replace(
+                /^\n+|\n+$/g,
+                '',
+              );
+              if (nested) parts.push(`\n${nested}`);
+              continue;
+            }
+          }
+          parts.push(extractStructuredPlainText(child, listDepth));
+        }
+        const raw = parts.join('').replace(/\n{2,}/g, '\n');
+        const [firstLine = '', ...restLines] = raw.replace(/^\n+|\n+$/g, '').split('\n');
+        const head = firstLine.trim();
+        if (!head && !restLines.length) return '';
+        const tail = restLines.length ? `\n${restLines.join('\n')}` : '';
+        return `${indent}${marker}${head}${tail}`;
+      })
       .filter(Boolean);
     return items.length ? `\n\n${items.join('\n')}\n\n` : '';
   }
 
-  const inner = Array.from(el.childNodes).map(extractStructuredPlainText).join('');
+  const inner = Array.from(el.childNodes)
+    .map((child) => extractStructuredPlainText(child, listDepth))
+    .join('');
   if (
     tag === 'h1' ||
     tag === 'h2' ||

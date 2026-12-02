@@ -137,10 +137,10 @@ describe('tab bar desktop interactions', () => {
 });
 
 describe('rich clipboard HTML builder', () => {
-  it('inlines styles on headings, code blocks and tables and preserves plain-text block breaks', async () => {
+  it('inlines styles on headings, code blocks and tables and preserves plain-text block and list markers', async () => {
     const content = document.createElement('div');
     content.innerHTML =
-      '<h1>标题</h1><p>段落与<code>inline</code></p><ul><li>第一项</li><li>第二项</li></ul><blockquote><p>引用</p></blockquote><pre><code data-language="ts">const a = 1;\nconst b = 2;</code></pre><table><thead><tr><th>列1</th><th>列2</th></tr></thead><tbody><tr><td>值1</td><td>值2</td></tr></tbody></table>';
+      '<h1>标题</h1><p>段落与<code>inline</code></p><ul><li>第一项</li><li>第二项</li></ul><ol start="3"><li>步骤三</li><li>步骤四</li></ol><ul><li><input type="checkbox" checked />已完成</li><li><input type="checkbox" />待处理</li></ul><blockquote><p>引用</p></blockquote><pre><code data-language="ts">const a = 1;\nconst b = 2;</code></pre><table><thead><tr><th>列1</th><th>列2</th></tr></thead><tbody><tr><td>值1</td><td>值2</td></tr></tbody></table>';
     const { html, text } = await buildRichClipboardPayload({
       title: '测试',
       content,
@@ -159,8 +159,14 @@ describe('rich clipboard HTML builder', () => {
         '',
         '段落与inline',
         '',
-        '第一项',
-        '第二项',
+        '- 第一项',
+        '- 第二项',
+        '',
+        '3. 步骤三',
+        '4. 步骤四',
+        '',
+        '- [x] 已完成',
+        '- [ ] 待处理',
         '',
         '引用',
         '',
