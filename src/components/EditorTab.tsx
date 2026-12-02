@@ -1,7 +1,8 @@
-import { memo, useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useEditor, Milkdown, MilkdownProvider } from '@milkdown/react';
 import { editorViewCtx, type Editor } from '@milkdown/kit/core';
 import { createEditor, getCurrentState, getEditorImageReferences } from '../lib/editor';
+import { EditorOverlays } from './EditorOverlays';
 import {
   imagePreviewUrl,
   subscribeImageSources,
@@ -24,6 +25,7 @@ interface EditorTabProps {
   onActivity: (id: string, update: Pick<EditorUpdate, 'canUndo' | 'canRedo'>) => void;
   onRegister: (id: string, editor: Editor | null) => void;
   onImagePaste?: (tabId: string, file: File) => Promise<string>;
+  onInsertImage?: () => void;
   onMediaPreview?: (media: MediaPreview) => void;
   onDocumentLink?: (tabId: string, href: string) => void;
 }
@@ -53,6 +55,7 @@ function EditorTabInner(props: EditorTabProps) {
   const initialContentRef = useRef(props.initialContent);
   const initializedRef = useRef(false);
   const activity = useRef(0);
+  const [selectionRev, setSelectionRev] = useState(0);
   useLayoutEffect(() => {
     activity.current += 1;
     return () => {
@@ -66,6 +69,11 @@ function EditorTabInner(props: EditorTabProps) {
         onUpdate: (u, coalesced) =>
           latest.current.onUpdate(latest.current.tabId, u, false, coalesced),
         onActivity: (u) => latest.current.onActivity(latest.current.tabId, u),
+        onSelectionChange: () => {
+          if (latest.current.active && !latest.current.sourceMode) {
+            setSelectionRev((value) => value + 1);
+          }
+        },
         deferUpdates: true,
         imagePreviewUrl: (url) => imagePreviewUrl(latest.current.tabId, url),
         subscribeImageSources: (listener) => subscribeImageSources(latest.current.tabId, listener),
@@ -113,6 +121,14 @@ function EditorTabInner(props: EditorTabProps) {
       view.focus();
   }, [editor, tabId]);
 
+  const handleDocumentLink = useCallback((href: string) => {
+    latest.current.onDocumentLink?.(latest.current.tabId, href);
+  }, []);
+
+  const handleInsertImage = useCallback(() => {
+    latest.current.onInsertImage?.();
+  }, []);
+
   return (
     <div
       className={`editor-tab${active ? ' active' : ''}`}
@@ -124,6 +140,14 @@ function EditorTabInner(props: EditorTabProps) {
       <div className="milkdown-container">
         <Milkdown />
       </div>
+      <EditorOverlays
+        editor={editor}
+        active={active}
+        sourceMode={sourceMode}
+        revision={selectionRev}
+        onDocumentLink={latest.current.onDocumentLink ? handleDocumentLink : undefined}
+        onInsertImage={latest.current.onInsertImage ? handleInsertImage : undefined}
+      />
     </div>
   );
 }

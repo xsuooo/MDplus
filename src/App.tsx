@@ -379,6 +379,15 @@ export default function App() {
             : 'saved';
   const view = startupView(startupResolved && (tabs.length > 0 || recentFilesReady), tabs.length);
 
+  const handleInsertImage = useCallback(() => {
+    setImageDropResult(null);
+    void pickImages()
+      .then((result) => {
+        if (result) setImageDropResult(result);
+      })
+      .catch((error) => showMessage(`无法插入本地图片：${errorMessage(error)}`, 'error'));
+  }, [pickImages]);
+
   return (
     <div className="app" data-body-font={bodyFont} data-starting={!windowReady}>
       <SettingsNotice error={settingsError} onRetry={retrySettings} />
@@ -395,14 +404,7 @@ export default function App() {
         onNewExample={() => createDocument('basic')}
         onSave={() => void handleSave()}
         onSaveAs={() => void handleSaveAs()}
-        onInsertImage={() => {
-          setImageDropResult(null);
-          void pickImages()
-            .then((result) => {
-              if (result) setImageDropResult(result);
-            })
-            .catch((error) => showMessage(`无法插入本地图片：${errorMessage(error)}`, 'error'));
-        }}
+        onInsertImage={handleInsertImage}
         pickingImage={pickingImage || imageDropProgress !== null}
         onExportHTML={() => void handleExportHTML()}
         onExportPDF={() => void handleExportPDF()}
@@ -489,6 +491,7 @@ export default function App() {
                   onActivity={handleEditorActivity}
                   onRegister={registerEditor}
                   onImagePaste={handleImagePaste}
+                  onInsertImage={handleInsertImage}
                   onMediaPreview={setMediaPreview}
                   onDocumentLink={handleDocumentLink}
                 />

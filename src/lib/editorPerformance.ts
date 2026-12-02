@@ -109,14 +109,9 @@ function prismTokens(
     cache.set(node, inherited);
     return inherited;
   }
-  const language = String(node.attrs.language ?? '');
+  const language = String(node.attrs.language ?? '').toLowerCase();
   let tokens: readonly PrismToken[] = [];
-  if (!language || !languages.includes(language)) {
-    console.warn(
-      'Unsupported language detected, this language has not been supported by current prism config: ',
-      language,
-    );
-  } else {
+  if (language && languages.includes(language)) {
     let from = 1;
     tokens = flatPrismNodes(refractor.highlight(node.textContent, language).children).flatMap(
       (token) => {
