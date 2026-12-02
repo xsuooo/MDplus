@@ -4,7 +4,7 @@ Windows 上的 Markdown 桌面编辑器，所见即所得。
 
 ## 下载
 
-当前版本 **[v0.2.5](https://github.com/xsuooo/MDplus/releases/tag/v0.2.5)** · **[下载 Windows x64 安装包](https://github.com/xsuooo/MDplus/releases/download/v0.2.5/MDPlus_0.2.5_x64-setup.exe)**
+当前版本 **[v0.2.6](https://github.com/xsuooo/MDplus/releases/tag/v0.2.6)** · **[下载 Windows x64 安装包](https://github.com/xsuooo/MDplus/releases/download/v0.2.6/MDPlus_0.2.6_x64-setup.exe)**
 
 支持 Windows 10/11 x64，需要 WebView2。升级前请保存文档并退出 MDPlus。安装包未签名，不支持直接覆盖 MSI 安装的旧版。
 
@@ -22,8 +22,10 @@ Windows 上的 Markdown 桌面编辑器，所见即所得。
 - 双击 `.md` 文件直接打开，单实例复用窗口
 - 记住窗口大小、位置、最大化状态和目录展开状态
 
-### v0.2.6 候选版新增（未发布）
+### v0.2.6 新增
 
+- 新增「纸页／夜航／冷光」三种视觉风格与纸页式文件标签栏，浅色／深色主题与视觉风格整窗一帧瞬切，Mermaid 图表后台预热零延迟换色
+- 优化首次启动与交互性能：欢迎页按需加载编辑器、数学公式与导出模块，并行准备窗口与首屏字体
 - 一键新建空白文档并直接输入；「更多」中提供另存为、HTML 导出、打印／保存 PDF 和示例文档
 - 文档内查找替换：点击「替换」展开操作，支持单次、全部和空文本替换；正文保留一致格式，无法替换的不同格式匹配会说明原因
 - 继续上次写作：恢复已保存文稿的标签顺序、当前文档和阅读／编辑位置；可在「最近打开」中关闭「启动时打开上次的文档」，打开失败的文稿可以重试
@@ -34,7 +36,7 @@ Windows 上的 Markdown 桌面编辑器，所见即所得。
 - 从正文空白处拖出矩形框选图片，半透明蒙版标明选中范围；仅复制、删除相交图片，保留中间正文，也支持连续拖选与 `Shift+点击` 扩选
 - 双击图片打开查看器，`Ctrl+滚轮` 每次调整 1%；加减按钮或 `Ctrl+=` / `Ctrl+-` 快速缩放，`Esc` 返回。编辑器的 `Ctrl+滚轮` 按帧预览缩放，滚动结束后完成排版
 
-操作方式和恢复／插入边界见 [编辑工作流说明](docs/editor-workflows-2026-11-07.md)，界面优化与验证见 [体验优化记录](docs/history/ui-ux-2026-11-19.md)。以上改动尚未包含在当前下载的 v0.2.5 安装包中。
+操作方式和恢复／插入边界见 [编辑工作流说明](docs/editor-workflows-2026-11-07.md)，界面优化与验证见 [体验优化记录](docs/history/ui-ux-2026-11-19.md)。
 
 ## 快捷键
 
@@ -82,7 +84,7 @@ Tauri · React · TypeScript · Vite · Milkdown · Mermaid · KaTeX
 - [更新日志](CHANGELOG.md) —— 每个版本的改进与修正
 - [维护说明](docs/update-notes.md) —— 图标生成、构建检查与常见问题排查
 - [开发与质量检查](docs/development-quality.md) —— 模块职责、回归检查、覆盖率门槛与共享配置
-- [编辑工作流说明](docs/editor-workflows-2026-11-07.md)：候选版的查找替换、会话恢复、图片插入、目录与文稿链接
+- [编辑工作流说明](docs/editor-workflows-2026-11-07.md)：查找替换、会话恢复、图片插入、目录与文稿链接
 - [标签状态模型](docs/state-model.md)：改动保存、关闭、外部变更前必读的规则与状态表
 - [术语表](GLOSSARY.md)
 - [IPC 契约与安全边界](docs/ipc.md) —— 原生命令、参数校验与失败语义
