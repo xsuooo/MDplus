@@ -1,4 +1,4 @@
-import { Plugin, Selection } from '@milkdown/prose/state';
+import { Plugin, Selection, TextSelection } from '@milkdown/prose/state';
 import { ImageSelection } from './imageSelection';
 
 export const imageMarqueePlugin = new Plugin({
@@ -50,16 +50,8 @@ export const imageMarqueePlugin = new Plugin({
         event.clientY >= viewport.top + scroller.clientHeight
       )
         return;
-      stop?.();
-      swallowClick = false;
-      event.preventDefault();
-      event.stopPropagation();
       const original = view.state;
       const scale = viewport.height / scroller.clientHeight || 1;
-      const origin = {
-        x: event.clientX - viewport.left + scroller.scrollLeft * scale,
-        y: event.clientY - viewport.top + scroller.scrollTop * scale,
-      };
       const candidates: {
         pos: number;
         left: number;
@@ -80,6 +72,14 @@ export const imageMarqueePlugin = new Plugin({
           bottom: rect.bottom - viewport.top + scroller.scrollTop * scale,
         });
       });
+      stop?.();
+      swallowClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+      const origin = {
+        x: event.clientX - viewport.left + scroller.scrollLeft * scale,
+        y: event.clientY - viewport.top + scroller.scrollTop * scale,
+      };
       const added =
         event.ctrlKey || event.shiftKey
           ? candidates
@@ -96,9 +96,62 @@ export const imageMarqueePlugin = new Plugin({
       let point = { x: event.clientX, y: event.clientY };
       let frame = 0;
       let dragged = false;
+      let cachedTopPos: number | null = null;
+      let cachedBottomPos: number | null = null;
+      const clamp = (value: number, min: number, max: number) =>
+        Math.max(min, Math.min(max, value));
       const cursor = () => {
         const hit = view.posAtCoords({ left: event.clientX, top: event.clientY });
         return Selection.near(view.state.doc.resolve(hit?.pos ?? original.selection.head));
+      };
+      const textRangeSelection = (
+        visibleLeft: number,
+        visibleTop: number,
+        visibleRight: number,
+        visibleBottom: number,
+        boxTopInViewport: number,
+        boxBottomInViewport: number,
+      ) => {
+        const editorRect = view.dom.getBoundingClientRect();
+        if (
+          !editorRect.width ||
+          !editorRect.height ||
+          visibleRight <= editorRect.left ||
+          visibleLeft >= editorRect.right ||
+          visibleBottom <= editorRect.top ||
+          visibleTop >= editorRect.bottom
+        ) {
+          return cursor();
+        }
+        const insetX = Math.min(2, editorRect.width / 4);
+        const insetY = Math.min(2, editorRect.height / 4);
+        const startLeft = clamp(visibleLeft, editorRect.left + insetX, editorRect.right - insetX);
+        const endLeft = clamp(visibleRight, editorRect.left + insetX, editorRect.right - insetX);
+        const startTop = clamp(visibleTop, editorRect.top + insetY, editorRect.bottom - insetY);
+        const endTop = clamp(visibleBottom, editorRect.top + insetY, editorRect.bottom - insetY);
+
+        let fromPos: number | null;
+        if (boxTopInViewport >= viewport.top - 1) {
+          fromPos = view.posAtCoords({ left: startLeft, top: startTop })?.pos ?? null;
+          if (fromPos !== null) cachedTopPos = fromPos;
+        } else {
+          fromPos =
+            cachedTopPos ?? view.posAtCoords({ left: startLeft, top: startTop })?.pos ?? null;
+        }
+
+        let toPos: number | null;
+        if (boxBottomInViewport <= viewport.bottom + 1) {
+          toPos = view.posAtCoords({ left: endLeft, top: endTop })?.pos ?? null;
+          if (toPos !== null) cachedBottomPos = toPos;
+        } else {
+          toPos = cachedBottomPos ?? view.posAtCoords({ left: endLeft, top: endTop })?.pos ?? null;
+        }
+
+        if (fromPos === null || toPos === null || fromPos === toPos) return cursor();
+        return TextSelection.between(
+          view.state.doc.resolve(fromPos),
+          view.state.doc.resolve(toPos),
+        );
       };
       const extend = () => {
         frame = 0;
@@ -122,13 +175,17 @@ export const imageMarqueePlugin = new Plugin({
           bottom = Math.max(origin.y, y);
         const scrollX = scroller.scrollLeft * scale,
           scrollY = scroller.scrollTop * scale;
+        const boxTopInViewport = viewport.top + top - scrollY;
+        const boxBottomInViewport = viewport.top + bottom - scrollY;
         const visibleLeft = Math.max(viewport.left, viewport.left + left - scrollX);
-        const visibleTop = Math.max(viewport.top, viewport.top + top - scrollY);
+        const visibleTop = Math.max(viewport.top, boxTopInViewport);
+        const visibleRight = Math.min(viewport.right, viewport.left + right - scrollX);
+        const visibleBottom = Math.min(viewport.bottom, boxBottomInViewport);
         Object.assign(rectangle.style, {
           left: `${visibleLeft}px`,
           top: `${visibleTop}px`,
-          width: `${Math.max(0, Math.min(viewport.right, viewport.left + right - scrollX) - visibleLeft)}px`,
-          height: `${Math.max(0, Math.min(viewport.bottom, viewport.top + bottom - scrollY) - visibleTop)}px`,
+          width: `${Math.max(0, visibleRight - visibleLeft)}px`,
+          height: `${Math.max(0, visibleBottom - visibleTop)}px`,
         });
         const positions = candidates
           .filter(
@@ -139,7 +196,14 @@ export const imageMarqueePlugin = new Plugin({
         const selection =
           positions.length || added.length
             ? ImageSelection.create(original.doc, [...added, ...positions])
-            : cursor();
+            : textRangeSelection(
+                visibleLeft,
+                visibleTop,
+                visibleRight,
+                visibleBottom,
+                boxTopInViewport,
+                boxBottomInViewport,
+              );
         if (!selection.eq(view.state.selection))
           view.dispatch(view.state.tr.setSelection(selection));
         if (step) frame = requestAnimationFrame(extend);
@@ -155,6 +219,7 @@ export const imageMarqueePlugin = new Plugin({
         if (!dragged) {
           dragged = true;
           doc.body.append(rectangle);
+          view.dom.focus({ preventScroll: true });
         }
         if (!frame) frame = requestAnimationFrame(extend);
       };

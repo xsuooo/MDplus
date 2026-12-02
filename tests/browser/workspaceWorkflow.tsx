@@ -8,6 +8,7 @@ export const workspaceCases = [
   'workspace-sidebar-and-quick-open',
   'workspace-tab-actions',
   'workspace-copy-rich-text',
+  'workspace-marquee-text',
 ] as const;
 export type WorkspaceCase = (typeof workspaceCases)[number];
 
@@ -151,6 +152,46 @@ export async function runWorkspaceRegression(testCase: WorkspaceCase): Promise<s
       await until(() => document.querySelectorAll('.tabbar [role="tab"]').length === 3);
       const getTabs = () => [...document.querySelectorAll<HTMLElement>('.tabbar [role="tab"]')];
 
+      // Right-click first tab -> clicking blank editor body dismisses the context menu.
+      getTabs()[0].dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: 60,
+          clientY: 40,
+        }),
+      );
+      await until(() => document.querySelector('.tab-context-menu'));
+      const scroller = document.querySelector<HTMLElement>(
+        '.editor-tab.active .milkdown-container',
+      )!;
+      const scrollerRect = scroller.getBoundingClientRect();
+      scroller.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          pointerType: 'mouse',
+          pointerId: 1,
+          clientX: scrollerRect.left + 8,
+          clientY: scrollerRect.top + 8,
+        }),
+      );
+      document.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 0,
+          pointerType: 'mouse',
+          pointerId: 1,
+          clientX: scrollerRect.left + 8,
+          clientY: scrollerRect.top + 8,
+        }),
+      );
+      await until(() => !document.querySelector('.tab-context-menu'));
+
       // Right-click first tab -> reveal in explorer.
       getTabs()[0].dispatchEvent(
         new MouseEvent('contextmenu', {
@@ -185,7 +226,73 @@ export async function runWorkspaceRegression(testCase: WorkspaceCase): Promise<s
         .find((btn) => btn.textContent === '关闭其他标签')!
         .click();
       await until(() => getTabs().length === 1);
-      return `${testCase}: tab reveal-in-explorer, middle-click close and close-others passed`;
+      return `${testCase}: tab context-menu dismissal, reveal-in-explorer, middle-click close and close-others passed`;
+    }
+
+    if (testCase === 'workspace-marquee-text') {
+      const scroller = document.querySelector<HTMLElement>(
+        '.editor-tab.active .milkdown-container',
+      )!;
+      const heading = document.querySelector<HTMLElement>('.editor-tab.active .ProseMirror h1')!;
+      const table = document.querySelector<HTMLElement>('.editor-tab.active .ProseMirror table')!;
+      const scrollerRect = scroller.getBoundingClientRect();
+      const headingRect = heading.getBoundingClientRect();
+      const tableRect = table.getBoundingClientRect();
+      const fromX = scrollerRect.left + 8;
+      const fromY = Math.max(scrollerRect.top + 4, headingRect.top - 4);
+      const toX = Math.min(scrollerRect.right - 8, tableRect.right + 12);
+      const toY = Math.min(scrollerRect.bottom - 8, tableRect.bottom + 8);
+
+      scroller.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          pointerType: 'mouse',
+          pointerId: 1,
+          clientX: fromX,
+          clientY: fromY,
+        }),
+      );
+      document.dispatchEvent(
+        new PointerEvent('pointermove', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          pointerType: 'mouse',
+          pointerId: 1,
+          clientX: toX,
+          clientY: toY,
+        }),
+      );
+      await until(() => document.querySelector('.md-image-marquee'));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const selectedWhileDragging = window.getSelection()?.toString() ?? '';
+      check(
+        selectedWhileDragging.includes('First Doc'),
+        `Marquee did not select text while dragging: ${JSON.stringify(selectedWhileDragging)}`,
+      );
+      document.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 0,
+          pointerType: 'mouse',
+          pointerId: 1,
+          clientX: toX,
+          clientY: toY,
+        }),
+      );
+      await until(() => !document.querySelector('.md-image-marquee'));
+      const selectedAfterRelease = window.getSelection()?.toString() ?? '';
+      check(
+        selectedAfterRelease.includes('First Doc'),
+        `Marquee text selection did not persist after release: ${JSON.stringify(selectedAfterRelease)}`,
+      );
+      return `${testCase}: marquee box from blank margin selected text cleanly`;
     }
 
     // workspace-copy-rich-text

@@ -116,7 +116,7 @@ export const TabBar = memo(function TabBar({
 
   useEffect(() => {
     if (!contextMenu) return;
-    const onMouseDown = (event: MouseEvent) => {
+    const onOutsidePointer = (event: Event) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setContextMenu(null);
       }
@@ -128,12 +128,15 @@ export const TabBar = memo(function TabBar({
       }
     };
     const onDismiss = () => setContextMenu(null);
-    document.addEventListener('mousedown', onMouseDown);
+    // Capture phase ensures clicks on editor surfaces that preventDefault pointerdown still close the menu.
+    document.addEventListener('pointerdown', onOutsidePointer, true);
+    document.addEventListener('mousedown', onOutsidePointer, true);
     document.addEventListener('keydown', onKeyDown);
     window.addEventListener('blur', onDismiss);
     window.addEventListener('resize', onDismiss);
     return () => {
-      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('pointerdown', onOutsidePointer, true);
+      document.removeEventListener('mousedown', onOutsidePointer, true);
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('blur', onDismiss);
       window.removeEventListener('resize', onDismiss);

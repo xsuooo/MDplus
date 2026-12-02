@@ -103,7 +103,7 @@ export const Toolbar = memo(function Toolbar(props: ToolbarProps) {
     );
     first?.focus();
 
-    const handleClick = (e: MouseEvent) => {
+    const handleOutsidePointer = (e: Event) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
@@ -128,10 +128,12 @@ export const Toolbar = memo(function Toolbar(props: ToolbarProps) {
         e.key === 'ArrowDown' ? (idx + 1) % items.length : (idx - 1 + items.length) % items.length;
       items[next]?.focus();
     };
-    document.addEventListener('mousedown', handleClick);
+    document.addEventListener('pointerdown', handleOutsidePointer, true);
+    document.addEventListener('mousedown', handleOutsidePointer, true);
     document.addEventListener('keydown', handleKey);
     return () => {
-      document.removeEventListener('mousedown', handleClick);
+      document.removeEventListener('pointerdown', handleOutsidePointer, true);
+      document.removeEventListener('mousedown', handleOutsidePointer, true);
       document.removeEventListener('keydown', handleKey);
     };
   }, [menuOpen]);
