@@ -414,17 +414,15 @@ export async function runImageDropRegression(testCase: ImageDropCase): Promise<s
       () => document.querySelector('.editor-tab.active .ProseMirror'),
       'rich editor ready',
     );
-    if (!richApp) {
-      click('button[aria-label="切换 Markdown 模式"]');
-      await until(() => activeSource(), 'source editor ready');
-    }
-    const input = (
-      richApp ? document.querySelector<HTMLTextAreaElement>('.source-textarea') : activeSource()
-    )!;
+    click('button[aria-label="切换 Markdown 模式"]');
+    await until(() => activeSource(), 'source editor ready');
+    const input = activeSource()!;
     const api = sourceApi(input);
     if (draft) nativeInput(input, original);
     await until(() => api.read().text === original, 'original source text');
     if (richApp) {
+      click('button[aria-label="切换 Markdown 模式"]');
+      await until(() => !activeSource(), 'returned to rich editor');
       // Milkdown creates its DOM before create() resolves and React publishes
       // onRegister. Let that commit and its passive effects finish before
       // exercising the native callback; DOM existence alone is not readiness.

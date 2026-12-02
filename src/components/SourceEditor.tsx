@@ -66,6 +66,13 @@ const HISTORY_LIMIT = LIMITS.sourceHistory;
 /** 连续输入合并成一个撤销步骤的时间窗口(毫秒) */
 const COALESCE_MS = SOURCE_HISTORY_COALESCE_MS;
 
+export const SourceEditorTab = memo(function SourceEditorTab(props: SourceEditorProps) {
+  const visited = useRef(props.active);
+  if (props.active) visited.current = true;
+  // Start retaining the draft, textarea, and undo history on the first source visit.
+  return visited.current ? <SourceEditor {...props} /> : null;
+});
+
 /**
  * 源码模式:一个全屏覆盖的 Markdown 源文本编辑区。
  *

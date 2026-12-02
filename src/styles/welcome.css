@@ -239,14 +239,12 @@
   padding: 13cqw 9cqw 0 30cqw;
   border-radius: var(--panel-radius);
   background: var(--scene-back);
-  transform: translate3d(calc(var(--scene-x) * -10px), calc(var(--scene-y) * -8px), 0)
-    rotate(calc(var(--scene-angle) * -0.55));
+  transform: rotate(calc(var(--scene-angle) * -0.55));
 }
 .scene-line {
   height: 1.5cqw;
   border-radius: 1cqw;
   background: color-mix(in srgb, var(--text-strong) 22%, transparent);
-  transform-origin: left center;
 }
 .scene-line:nth-child(2) {
   width: 78%;
@@ -269,8 +267,7 @@
   background: var(--scene-ink);
   color: var(--scene-paper);
   box-shadow: 0 34px 60px -30px color-mix(in srgb, var(--scene-ink) 70%, transparent);
-  transform: translate3d(calc(var(--scene-x) * 14px), calc(var(--scene-y) * 11px), 0)
-    rotate(var(--scene-angle));
+  transform: rotate(var(--scene-angle));
 }
 .scene-glyph {
   font-family: var(--font-body);
@@ -279,81 +276,33 @@
   line-height: 1;
 }
 .scene-in-motion :is(.scene-sheet, .scene-slab) {
-  will-change: transform;
+  will-change: translate;
 }
 
-/* One entrance, started when the window is shown. The page, its logo and the headline box
-   never move; only their contents ease in, so first-show layout stays stable. */
+/* Keep the page geometry stable and reveal the writing controls with the title. */
 @keyframes welcome-rise {
   from {
-    opacity: 0;
-    transform: translate3d(0, 0.3em, 0);
+    opacity: 0.76;
+    transform: translateY(6px);
   }
 }
 @keyframes welcome-fade {
   from {
-    opacity: 0;
-  }
-}
-@keyframes welcome-settle {
-  from {
-    opacity: 0;
-    scale: 0.92;
-  }
-}
-@keyframes welcome-write {
-  from {
-    scale: 0 1;
-  }
-}
-@keyframes welcome-caret {
-  from {
-    opacity: 0.12;
+    opacity: 0.7;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .app[data-starting='false'] .welcome-logo {
-    animation: welcome-fade 600ms var(--ease-out) backwards;
+  .welcome :is(.welcome-logo, .welcome-actions, .welcome-bottomline, .welcome-drop-hint) {
+    animation: welcome-fade var(--motion-enter) var(--ease-out) backwards;
   }
-  .app[data-starting='false'] .welcome h1 > span {
-    animation: welcome-rise 780ms var(--ease-spring) backwards;
+  .welcome h1 > span {
+    animation: welcome-rise 240ms var(--ease-out) backwards;
   }
-  .app[data-starting='false'] .welcome h1 > span:nth-child(2) {
-    animation-delay: 90ms;
+  .welcome h1 > span:nth-child(2) {
+    animation-delay: 28ms;
   }
-  .app[data-starting='false'] .welcome-actions {
-    animation: welcome-rise 780ms 180ms var(--ease-spring) backwards;
-  }
-  .app[data-starting='false'] :is(.welcome-drop-hint, .welcome-bottomline) {
-    animation: welcome-fade 700ms 320ms var(--ease-out) backwards;
-  }
-  .app[data-starting='false'] .scene-sheet {
-    animation: welcome-settle 900ms 120ms var(--ease-spring) backwards;
-  }
-  .app[data-starting='false'] .scene-slab {
-    animation: welcome-settle 900ms 220ms var(--ease-spring) backwards;
-  }
-  .app[data-starting='false'] .scene-line {
-    animation: welcome-write 700ms var(--ease-spring) backwards;
-  }
-  .app[data-starting='false'] .scene-line:nth-child(1) {
-    animation-delay: 520ms;
-  }
-  .app[data-starting='false'] .scene-line:nth-child(2) {
-    animation-delay: 600ms;
-  }
-  .app[data-starting='false'] .scene-line:nth-child(3) {
-    animation-delay: 680ms;
-  }
-  .app[data-starting='false'] .scene-line:nth-child(4) {
-    animation-delay: 760ms;
-  }
-  .app[data-starting='false'] .scene-line:nth-child(5) {
-    animation-delay: 840ms;
-  }
-  /* The caret breathes three times, then rests. */
-  .app[data-starting='false'] .welcome-caret {
-    animation: welcome-caret 620ms 900ms ease-in-out 5 alternate backwards;
+  .writing-scene {
+    animation: welcome-fade 280ms var(--ease-out) backwards;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -369,12 +318,6 @@
   .welcome-actions .btn:active:not(:disabled),
   .welcome-recent-item:hover :is(.welcome-recent-name, .welcome-recent-path) {
     transform: none;
-  }
-  .scene-sheet {
-    transform: rotate(calc(var(--scene-angle) * -0.55));
-  }
-  .scene-slab {
-    transform: rotate(var(--scene-angle));
   }
 }
 

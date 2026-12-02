@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const refresh = vi.hoisted(() => vi.fn());
 const beginFade = vi.hoisted(() => vi.fn());
-vi.mock('../src/lib/mermaid', () => ({ refreshMermaidTheme: refresh }));
+vi.mock('../src/lib/mermaidTheme', () => ({ refreshMermaidTheme: refresh }));
 vi.mock('../src/lib/themeFade', () => ({ beginThemeFade: beginFade }));
 
 function deferred() {

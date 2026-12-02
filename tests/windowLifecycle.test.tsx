@@ -140,7 +140,7 @@ afterEach(() => {
 });
 
 describe('window lifecycle startup', () => {
-  it('waits for placement, preferences and explicit font loads before reveal and persistence, even without frame delivery', async () => {
+  it('prepares visible fonts alongside placement and waits for both before revealing without frame delivery', async () => {
     const stateRead = deferred<WindowState>();
     const maximize = deferred<void>();
     const fonts = deferred<FontFace[]>();
@@ -160,6 +160,11 @@ describe('window lifecycle startup', () => {
     });
     await act(flush);
     expect(mocks.getState).toHaveBeenCalledTimes(1);
+    expect(load.mock.calls).toEqual([
+      ['400 16px "MDPlus MiSans"', '中文 Mixed'],
+      ['600 16px "MDPlus MiSans"', '中文 Bold'],
+      ['400 11px "MDPlus JetBrains Mono"', 'v0123456789.'],
+    ]);
     expect(mocks.show).not.toHaveBeenCalled();
     expect(hook.result.current.windowReady).toBe(false);
 
@@ -178,10 +183,10 @@ describe('window lifecycle startup', () => {
     maximize.resolve();
     await act(flush);
     expect(mocks.show).not.toHaveBeenCalled();
-    expect(load).not.toHaveBeenCalled();
+    expect(load).toHaveBeenCalledTimes(3);
     hook.rerender({ ready: true });
     await act(flush);
-    expect(load).toHaveBeenCalled();
+    expect(load).toHaveBeenCalledTimes(3);
     expect(mocks.show).not.toHaveBeenCalled();
     expect(mocks.saveState).not.toHaveBeenCalled();
     fonts.resolve([]);

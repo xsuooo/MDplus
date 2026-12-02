@@ -31,7 +31,7 @@ import {
 import type { EditorUpdate, Tab } from '../src/lib/types';
 import { TAB_RENDER_MS } from '../src/config/constants';
 
-vi.mock('../src/lib/mermaid', () => ({ refreshMermaidTheme: vi.fn() }));
+vi.mock('../src/lib/mermaidTheme', () => ({ refreshMermaidTheme: vi.fn() }));
 vi.mock('../src/lib/stats', async (original) => {
   const actual = await original<typeof import('../src/lib/stats')>();
   return { ...actual, computeStats: vi.fn(actual.computeStats) };

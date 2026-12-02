@@ -1,6 +1,6 @@
 import type { Editor } from '@milkdown/kit/core';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { setMarkdown } from '../lib/editor';
+import { setMarkdown } from '../lib/editorCommands';
 import {
   captureRenderedSessionPlace,
   captureSourceSessionPlace,

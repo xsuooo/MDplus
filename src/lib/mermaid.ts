@@ -9,14 +9,9 @@ import type { MediaPreview } from './media';
 import { renderDiagramMedia } from './diagramRender';
 import { normalizeBodyFont } from './editorFont';
 import { afterThemeFade } from './themeFade';
+import { registerMermaidRenderer } from './mermaidTheme';
 
-/** 当前存活视图的重渲染器集合,用于主题切换时让已渲染图表跟随重绘 */
-const activeRenderers = new Set<() => Promise<void>>();
-
-/** 主题变化时,让所有已渲染的 mermaid 图表按新主题重绘 */
-export async function refreshMermaidTheme(): Promise<void> {
-  await Promise.all([...activeRenderers].map((render) => render()));
-}
+export { refreshMermaidTheme } from './mermaidTheme';
 
 /**
  * Mermaid 图表渲染插件。
@@ -379,8 +374,9 @@ const mermaidView =
     void renderDiagram(currentCode);
 
     // 注册到主题刷新集合,销毁时移除
-    const renderer = () => (isEditing ? Promise.resolve() : renderDiagram(currentCode));
-    activeRenderers.add(renderer);
+    const unregisterRenderer = registerMermaidRenderer(() =>
+      isEditing ? Promise.resolve() : renderDiagram(currentCode),
+    );
 
     return {
       dom,
@@ -405,7 +401,7 @@ const mermaidView =
         finishPendingLoad?.();
         previews.clear();
         displayedPreview = undefined;
-        activeRenderers.delete(renderer);
+        unregisterRenderer();
       },
     };
   };

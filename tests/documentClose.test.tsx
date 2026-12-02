@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ destroy: mocks.destroy }) }));
 vi.mock('../src/lib/dialog', () => ({ showMessage: mocks.message }));
-vi.mock('../src/lib/editor', () => ({ setMarkdown: vi.fn() }));
+vi.mock('../src/lib/editorCommands', () => ({ setMarkdown: vi.fn() }));
 vi.mock('../src/lib/imageOps', () => ({ clearPendingImages: vi.fn() }));
 const initial = (dirty = true): Tab => ({
   id: 'a',

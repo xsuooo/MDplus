@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { TAB_RENDER_MS } from '../config/constants';
 import { showMessage } from '../lib/dialog';
 import { needsDocumentProtection } from '../lib/documentProtection';
-import { redo, undo } from '../lib/editor';
+import { redo, undo } from '../lib/editorCommands';
 import { flushEditorUpdate } from '../lib/editorUpdates';
 import {
   onUserInput,

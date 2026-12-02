@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   clear: vi.fn(),
   parsedToken: 'mdplus-image:original',
 }));
-vi.mock('../src/lib/editor', () => ({ setMarkdown: vi.fn() }));
+vi.mock('../src/lib/editorCommands', () => ({ setMarkdown: vi.fn() }));
 vi.mock('../src/lib/dialog', () => ({ showMessage: mocks.message }));
 vi.mock('../src/lib/imageOps', () => ({
   capturePendingImages: mocks.captureImages,

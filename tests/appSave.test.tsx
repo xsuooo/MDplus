@@ -97,12 +97,12 @@ vi.mock('../src/components/EditorTab', () => ({
     return null;
   },
 }));
-vi.mock('../src/lib/editor', () => ({
+vi.mock('../src/lib/editorCommands', () => ({
   setMarkdown: mocks.setMarkdown,
   undo: vi.fn(),
   redo: vi.fn(),
 }));
-vi.mock('../src/lib/mermaid', () => ({ refreshMermaidTheme: vi.fn() }));
+vi.mock('../src/lib/mermaidTheme', () => ({ refreshMermaidTheme: vi.fn() }));
 vi.mock('../src/lib/store', () => ({
   getRecentFiles: async () => [],
   pushRecentFile: async () => {},
@@ -155,10 +155,11 @@ async function settle() {
   for (let i = 0; i < 50; i++) await Promise.resolve();
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers();
   vi.clearAllMocks();
   mocks.refs = [];
+  mocks.notify = null;
   mocks.initialTab = {
     id: 'tab',
     title: 'note.md',
@@ -207,6 +208,12 @@ beforeEach(() => {
   mocks.confirmDialog.mockResolvedValue(false);
   mocks.showMessage.mockResolvedValue(undefined);
   renderToStaticMarkup(<App />);
+  if (!mocks.notify) {
+    // Static rendering hits the fallback on the first import of the editor.
+    await vi.dynamicImportSettled();
+    mocks.refs = [];
+    renderToStaticMarkup(<App />);
+  }
   mocks.close!('tab');
 });
 

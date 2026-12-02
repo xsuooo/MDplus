@@ -30,7 +30,7 @@ vi.mock('../src/lib/fileOps', () => ({
   readDocument: mocks.read,
   basename: (path: string) => path.split(/[\\/]/).at(-1) ?? path,
 }));
-vi.mock('../src/lib/editor', () => ({ setMarkdown: vi.fn() }));
+vi.mock('../src/lib/editorCommands', () => ({ setMarkdown: vi.fn() }));
 vi.mock('../src/lib/imageOps', () => ({
   clearPendingImages: vi.fn(),
   prepareImageReferences: vi.fn(async () => ({ commit: () => true, dispose: async () => {} })),

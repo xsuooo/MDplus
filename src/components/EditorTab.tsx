@@ -117,6 +117,7 @@ function EditorTabInner(props: EditorTabProps) {
     <div
       className={`editor-tab${active ? ' active' : ''}`}
       data-active={active ? '1' : '0'}
+      data-ready={Boolean(editor)}
       {...{ inert: !active || sourceMode ? '' : undefined }}
       aria-hidden={!active || sourceMode ? true : undefined}
     >

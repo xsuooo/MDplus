@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CloseConfirmModal } from './components/CloseConfirmModal';
-import { EditorTab } from './components/EditorTab';
 import { Welcome } from './components/Welcome';
 import { MediaViewer } from './components/MediaViewer';
 import { OutlinePanel } from './components/OutlinePanel';
@@ -12,7 +11,7 @@ import { SessionRestoreNotice } from './components/SessionRestoreNotice';
 import { ImageDropNotice } from './components/ImageDropNotice';
 import { ImageStashNotice } from './components/ImageStashNotice';
 import { ShortcutModal } from './components/ShortcutModal';
-import { SourceEditor } from './components/SourceEditor';
+import { SourceEditorTab } from './components/SourceEditor';
 import { StatusBar } from './components/StatusBar';
 import { TabBar } from './components/TabBar';
 import { Toolbar } from './components/Toolbar';
@@ -51,6 +50,10 @@ import './styles/global.css';
 import './styles/workflow.css';
 import './styles/studio.css';
 import './styles/welcome.css';
+
+const EditorTab = lazy(() =>
+  import('./components/EditorTab').then(({ EditorTab }) => ({ default: EditorTab })),
+);
 
 export default function App() {
   const { appearance, changeAppearance } = useAppearance();
@@ -473,22 +476,24 @@ export default function App() {
               onRecent={(path) => void openFileFromPath(path)}
             />
           ) : (
-            tabs.map((tab) => (
-              <EditorTab
-                key={tab.id}
-                tabId={tab.id}
-                initialContent={tab.initialContent}
-                isNew={tab.isNew}
-                active={tab.id === activeId}
-                sourceMode={tab.id === activeId && sourceMode}
-                onUpdate={handleTabUpdate}
-                onActivity={handleEditorActivity}
-                onRegister={registerEditor}
-                onImagePaste={handleImagePaste}
-                onMediaPreview={setMediaPreview}
-                onDocumentLink={handleDocumentLink}
-              />
-            ))
+            <Suspense fallback={<div className="startup-placeholder" aria-hidden="true" />}>
+              {tabs.map((tab) => (
+                <EditorTab
+                  key={tab.id}
+                  tabId={tab.id}
+                  initialContent={tab.initialContent}
+                  isNew={tab.isNew}
+                  active={tab.id === activeId}
+                  sourceMode={tab.id === activeId && sourceMode}
+                  onUpdate={handleTabUpdate}
+                  onActivity={handleEditorActivity}
+                  onRegister={registerEditor}
+                  onImagePaste={handleImagePaste}
+                  onMediaPreview={setMediaPreview}
+                  onDocumentLink={handleDocumentLink}
+                />
+              ))}
+            </Suspense>
           )}
 
           <Presence key={activeId} present={Boolean(activeTab) && searchOpen}>
@@ -511,7 +516,7 @@ export default function App() {
           </Presence>
 
           {tabs.map((tab) => (
-            <SourceEditor
+            <SourceEditorTab
               key={tab.id}
               tabId={tab.id}
               active={tab.id === activeId && sourceMode}

@@ -381,8 +381,9 @@ export async function runStudioRegression(testCase: StudioCase): Promise<string>
 
     if (testCase === 'studio-spring-motion' || testCase === 'studio-reduced-motion') {
       const scene = document.querySelector<HTMLElement>('.writing-scene')!;
+      const slab = scene.querySelector<HTMLElement>('.scene-slab')!;
       const box = scene.getBoundingClientRect();
-      const before = scene.style.getPropertyValue('--scene-x');
+      const before = slab.style.translate;
       scene.dispatchEvent(
         new PointerEvent('pointermove', {
           clientX: box.right - 10,
@@ -398,8 +399,7 @@ export async function runStudioRegression(testCase: StudioCase): Promise<string>
         await frame();
         await frame();
         check(
-          !scene.classList.contains('scene-in-motion') &&
-            scene.style.getPropertyValue('--scene-x') === before,
+          !scene.classList.contains('scene-in-motion') && slab.style.translate === before,
           'Reduced motion still runs the pointer spring',
         );
         check(
@@ -407,16 +407,13 @@ export async function runStudioRegression(testCase: StudioCase): Promise<string>
           'Reduced-motion welcome still has active animations',
         );
       } else {
-        await until(() => scene.style.getPropertyValue('--scene-x') !== before);
+        await until(() => parseFloat(slab.style.translate) > 0);
         await until(() => !scene.classList.contains('scene-in-motion'));
-        const x = Number(scene.style.getPropertyValue('--scene-x'));
-        check(x > 0 && x <= 1, 'Camera spring failed to settle on its bounded target');
+        const x = parseFloat(slab.style.translate);
+        check(x > 0 && x <= 14, 'Camera spring failed to settle on its bounded target');
         scene.dispatchEvent(new PointerEvent('pointerleave'));
         await until(() => !scene.classList.contains('scene-in-motion'));
-        check(
-          Number(scene.style.getPropertyValue('--scene-x')) === 0,
-          'Scene did not return to neutral',
-        );
+        check(parseFloat(slab.style.translate) === 0, 'Scene did not return to neutral');
       }
       return `${testCase}: bounded motion, idle settlement and system preference passed`;
     }

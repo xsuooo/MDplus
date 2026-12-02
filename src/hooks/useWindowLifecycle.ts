@@ -1,7 +1,7 @@
 import { WINDOW_PERSIST_MS } from '../config/constants';
 import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BODY_FONTS, CODE_FONTS, readBodyFont, readCodeFont } from '../lib/editorFont';
 
 import {
@@ -10,36 +10,39 @@ import {
   showInitialWindow,
 } from '../services/windowPersistence';
 
+async function prepareInitialFonts(): Promise<void> {
+  const fonts = document.fonts;
+  if (typeof fonts?.load !== 'function') return;
+  try {
+    const body = BODY_FONTS.find((font) => font.id === readBodyFont())!;
+    const code = CODE_FONTS.find((font) => font.id === readCodeFont())!;
+    const [versionFont] = code.family.split(', ');
+    // The status bar version uses ASCII. Load the code fallback when a document
+    // first renders a glyph that needs it.
+    await Promise.allSettled([
+      fonts.load(`400 16px ${body.family}`, '中文 Mixed'),
+      fonts.load(`${body.strongWeight} 16px ${body.family}`, '中文 Bold'),
+      fonts.load(`400 11px ${versionFont}`, 'v0123456789.'),
+    ]);
+  } catch (error) {
+    console.warn('启动字体准备不可用', error);
+  }
+}
+
 export function useWindowLifecycle(preferencesReady: boolean) {
   const [windowReady, setWindowReady] = useState(() => !isTauri());
+  const fontsReady = useRef<Promise<void> | null>(null);
   useEffect(() => {
+    if (!isTauri()) return;
     void prepareWindowState();
+    fontsReady.current ??= prepareInitialFonts();
   }, []);
 
   useEffect(() => {
     if (!isTauri() || !preferencesReady) return;
     let disposed = false;
     void (async () => {
-      await prepareWindowState();
-      const fonts = document.fonts;
-      if (fonts) {
-        try {
-          const body = BODY_FONTS.find((font) => font.id === readBodyFont())!;
-          const code = CODE_FONTS.find((font) => font.id === readCodeFont())!;
-          await Promise.allSettled([
-            ...(typeof fonts.load === 'function'
-              ? [
-                  ...[body.family, ...code.family.split(', ')].map((family) =>
-                    fonts.load(`400 16px ${family}`, '中文 Mixed'),
-                  ),
-                  fonts.load(`${body.strongWeight} 16px ${body.family}`, '中文 Bold'),
-                ]
-              : []),
-          ]);
-        } catch (error) {
-          console.warn('启动字体准备不可用', error);
-        }
-      }
+      await Promise.all([prepareWindowState(), fontsReady.current]);
       if (disposed) return;
       // 隐藏窗口可能暂停动画帧;同步完成最终布局后直接显示,不依赖后台绘制时机。
       document.documentElement.getBoundingClientRect();

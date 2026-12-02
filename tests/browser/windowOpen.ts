@@ -84,9 +84,7 @@ export async function runWindowOpenRegression(testCase: WindowOpenCase): Promise
     );
     const scroller = document.querySelector<HTMLElement>('.editor-tab.active .milkdown-container');
     const bodyFamily = delayedFile ? '"MDPlus LXGW WenKai"' : '"MDPlus MiSans"';
-    const codeFamilies = delayedFile
-      ? ['"MDPlus Cascadia Code"', '"MDPlus MiSans"']
-      : ['"MDPlus JetBrains Mono"', '"MDPlus Sarasa Gothic SC"'];
+    const versionFont = delayedFile ? '"MDPlus Cascadia Code"' : '"MDPlus JetBrains Mono"';
     return {
       at: performance.now() - began,
       theme: document.documentElement.dataset.theme,
@@ -115,7 +113,7 @@ export async function runWindowOpenRegression(testCase: WindowOpenCase): Promise
       fontsLoaded: [
         document.fonts.check(`400 16px ${bodyFamily}`, '中文 Mixed'),
         document.fonts.check(`${delayedFile ? 500 : 600} 16px ${bodyFamily}`, '中文 Bold'),
-        ...codeFamilies.map((family) => document.fonts.check(`400 16px ${family}`, '中文 Mixed')),
+        document.fonts.check(`400 11px ${versionFont}`, 'v0123456789.'),
       ],
     };
   };
@@ -221,7 +219,7 @@ export async function runWindowOpenRegression(testCase: WindowOpenCase): Promise
     const first = shows[0];
     check(
       first.fontsLoaded.every(Boolean),
-      'Selected body/code fonts were unavailable at first show',
+      'Visible body and version fonts were unavailable at first show',
     );
     check(
       first.theme === (delayedPreferences || delayedFile ? 'dark' : 'light'),
@@ -229,6 +227,13 @@ export async function runWindowOpenRegression(testCase: WindowOpenCase): Promise
     );
     const layoutDeltas: Record<string, number> = {};
     if (delayedRecents) {
+      const fallback = [...document.fonts].find(
+        (face) => face.family.includes('MDPlus Sarasa Gothic SC') && face.weight === '400',
+      );
+      check(
+        fallback?.status === 'unloaded',
+        `Welcome requested the unused Chinese code fallback: ${fallback?.status}`,
+      );
       check(
         first.welcome &&
           first.recentNames.join('|') === recentFiles.map((file) => file.name).join('|') &&
@@ -275,10 +280,8 @@ export async function runWindowOpenRegression(testCase: WindowOpenCase): Promise
       );
       fileGate.resolve();
       await until(
-        () =>
-          document.querySelector('.editor-tab.active .ProseMirror h1') &&
-          document.querySelector<HTMLTextAreaElement>('.source-textarea')?.value === markdown,
-        'command-line file rendered with its original source',
+        () => document.querySelector('.editor-tab.active[data-ready="true"] .ProseMirror h1'),
+        'command-line file rendered',
         () => samples.push(capture()),
       );
       await observe();
@@ -292,6 +295,11 @@ export async function runWindowOpenRegression(testCase: WindowOpenCase): Promise
           getComputedStyle(code).fontFamily.includes('MDPlus Cascadia Code') &&
           getComputedStyle(code).fontFamily.includes('MDPlus MiSans'),
         'Late document mounting lost the body/code font preference or flashed welcome',
+      );
+      document.querySelector<HTMLButtonElement>('button[aria-label="切换 Markdown 模式"]')!.click();
+      await until(
+        () => document.querySelector<HTMLTextAreaElement>('.source-textarea')?.value === markdown,
+        'the first visit to source shows the original file',
       );
     } else {
       await until(

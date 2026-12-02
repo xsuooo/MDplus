@@ -9,7 +9,12 @@ let reduced = false;
 let serial = 0;
 
 function Scene() {
-  return <div data-testid="scene" ref={useSceneMotion()} />;
+  return (
+    <div data-testid="scene" ref={useSceneMotion()}>
+      <div className="scene-sheet" />
+      <div className="scene-slab" />
+    </div>
+  );
 }
 function pointer(element: HTMLElement, type: string, pointerType = 'mouse') {
   const event = new Event(type);
@@ -17,11 +22,12 @@ function pointer(element: HTMLElement, type: string, pointerType = 'mouse') {
   fireEvent(element, event);
 }
 function finishFrames() {
+  const start = performance.now();
   for (let time = 16; callbacks.size && time <= 2400; time += 16) {
     const batch = [...callbacks.values()];
     callbacks.clear();
     act(() => {
-      for (const callback of batch) callback(time);
+      for (const callback of batch) callback(start + time);
     });
   }
   expect(callbacks.size).toBe(0);
@@ -30,7 +36,7 @@ function mountScene() {
   const view = render(<Scene />);
   const scene = view.getByTestId('scene');
   vi.spyOn(scene, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 200));
-  return { ...view, scene };
+  return { ...view, scene, slab: scene.querySelector<HTMLElement>('.scene-slab')! };
 }
 
 beforeEach(() => {
@@ -61,17 +67,16 @@ afterEach(() => {
 
 describe('welcome composite motion lifecycle', () => {
   it('does no idle frame work, settles on the pointer, then returns to neutral', () => {
-    const { scene } = mountScene();
+    const { scene, slab } = mountScene();
     expect(requestAnimationFrame).not.toHaveBeenCalled();
     pointer(scene, 'pointermove');
     expect(scene.classList.contains('scene-in-motion')).toBe(true);
     finishFrames();
-    expect(scene.style.getPropertyValue('--scene-x')).toBe('1.0000');
+    expect(slab.style.translate.split(' ').map((value) => parseFloat(value))).toEqual([14, -6.6]);
     expect(scene.classList.contains('scene-in-motion')).toBe(false);
     pointer(scene, 'pointerleave');
     finishFrames();
-    expect(scene.style.getPropertyValue('--scene-x')).toBe('0.0000');
-    expect(scene.style.getPropertyValue('--scene-y')).toBe('0.0000');
+    expect(slab.style.translate.split(' ').map((value) => parseFloat(value))).toEqual([0, 0]);
   });
 
   it('ignores touch and reduced-motion pointers', () => {
@@ -85,13 +90,13 @@ describe('welcome composite motion lifecycle', () => {
   });
 
   it('cancels live work immediately when reduced motion is enabled', () => {
-    const { scene } = mountScene();
+    const { scene, slab } = mountScene();
     pointer(scene, 'pointermove');
     expect(callbacks.size).toBe(1);
     reduced = true;
     act(() => media.dispatchEvent(new Event('change')));
     expect(callbacks.size).toBe(0);
-    expect(scene.style.getPropertyValue('--scene-x')).toBe('0.0000');
+    expect(slab.style.translate).toBe('');
     expect(scene.classList.contains('scene-in-motion')).toBe(false);
     reduced = false;
     act(() => media.dispatchEvent(new Event('change')));
@@ -116,7 +121,7 @@ describe('welcome composite motion lifecycle', () => {
   });
 
   it('ignores hidden documents and cancels motion immediately when hidden', () => {
-    const { scene } = mountScene();
+    const { scene, slab } = mountScene();
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     pointer(scene, 'pointermove');
     expect(callbacks.size).toBe(0);
@@ -127,7 +132,7 @@ describe('welcome composite motion lifecycle', () => {
     fireEvent(document, new Event('visibilitychange'));
     expect(callbacks.size).toBe(0);
     expect(scene.classList.contains('scene-in-motion')).toBe(false);
-    expect(scene.style.getPropertyValue('--scene-x')).toBe('0.0000');
+    expect(slab.style.translate).toBe('');
     hidden.mockReturnValue(false);
     pointer(scene, 'pointermove');
     finishFrames();

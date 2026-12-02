@@ -3,7 +3,6 @@ import { showMessage } from '../lib/dialog';
 import { flushEditorUpdate } from '../lib/editorUpdates';
 import { type BodyFont, type CodeFont } from '../lib/editorFont';
 import { errorMessage } from '../lib/errors';
-import { assertExportBytes, captureExport, exportHTML, exportPDF } from '../lib/export';
 import { capturePendingImages, type PendingImageLease } from '../lib/imageOps';
 import { getImageUrls } from '../lib/imagePaths';
 
@@ -36,11 +35,13 @@ export function useDocumentExport(
         if (!tab || !editor) throw new Error('编辑器尚未就绪，请稍后重试');
         const content = resolveContent(tab),
           version = tabRuntime.current[tab.id]?.contentVersion ?? 0;
-        const imagesReady = await prepareCurrentImages(tab.id);
+        const [imagesReady, { assertExportBytes, captureExport, exportHTML, exportPDF }] =
+          await Promise.all([prepareCurrentImages(tab.id), import('../lib/export')]);
         const current = tabsRef.current.find((candidate) => candidate.id === tab.id);
         if (
           !imagesReady ||
           !current ||
+          tabRuntime.current[tab.id]?.editor !== editor ||
           current.path !== tab.path ||
           current.diskRevision !== tab.diskRevision ||
           (tabRuntime.current[tab.id]?.contentVersion ?? 0) !== version ||

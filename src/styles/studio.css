@@ -10,8 +10,6 @@
   --radius-sm: 5px;
   --panel-radius: 12px;
   --scene-angle: -9deg;
-  --scene-x: 0;
-  --scene-y: 0;
   --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -600,10 +598,6 @@ html[data-theme='dark'] .tabbar {
   box-shadow: var(--shadow);
   border-radius: var(--panel-radius);
 }
-html[data-appearance='prism']
-  :is(.toolbar-dropdown-menu, .typography-panel, .recent-menu, .searchbar.searchbar-replace) {
-  backdrop-filter: blur(18px);
-}
 .toolbar-dropdown-menu {
   min-width: 220px;
   padding: 8px;
@@ -822,7 +816,6 @@ html[data-appearance='prism']
 /* Dialogs remain still, focus-safe and unmistakably part of the same workspace. */
 .modal-mask {
   background: color-mix(in srgb, var(--bg) 32%, rgb(9 14 8 / 50%));
-  backdrop-filter: blur(5px);
 }
 .modal {
   width: min(460px, calc(100vw - 32px));

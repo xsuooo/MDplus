@@ -27,7 +27,7 @@ import type { Tab } from '../src/lib/types';
 import { ImageSelection } from '../src/lib/imageSelection';
 import { configureMarkdownSchemas } from '../src/lib/markdownSchemas';
 
-vi.mock('../src/lib/mermaid', () => ({ refreshMermaidTheme: vi.fn() }));
+vi.mock('../src/lib/mermaidTheme', () => ({ refreshMermaidTheme: vi.fn() }));
 const editors: { editor: Editor; host: HTMLElement }[] = [];
 const inputs: HTMLTextAreaElement[] = [];
 let originalFonts: PropertyDescriptor | undefined;

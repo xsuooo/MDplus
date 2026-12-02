@@ -5,7 +5,7 @@ import { useDocumentFiles } from '../src/hooks/useDocumentFiles';
 import { useWorkspace } from '../src/hooks/useWorkspace';
 
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: vi.fn() }));
-vi.mock('../src/lib/editor', () => ({ setMarkdown: vi.fn() }));
+vi.mock('../src/lib/editorCommands', () => ({ setMarkdown: vi.fn() }));
 vi.mock('../src/lib/imageOps', () => ({ clearPendingImages: vi.fn() }));
 vi.mock('../src/lib/store', () => ({ getRecentFiles: async () => [] }));
 

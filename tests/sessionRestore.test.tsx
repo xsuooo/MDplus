@@ -42,7 +42,7 @@ vi.mock('@tauri-apps/api/window', () => ({
     onCloseRequested: async () => () => {},
   }),
 }));
-vi.mock('../src/lib/editor', () => ({ setMarkdown: vi.fn() }));
+vi.mock('../src/lib/editorCommands', () => ({ setMarkdown: vi.fn() }));
 vi.mock('../src/lib/imageOps', () => ({
   clearPendingImages: vi.fn(),
   prepareImageReferences: async () => ({ commit: () => true, dispose: async () => {} }),

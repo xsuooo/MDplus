@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { editorViewCtx } from '@milkdown/kit/core';
-import { insertImageBatchAt, trackEditorPosition } from '../lib/editor';
+import { insertImageBatchAt, trackEditorPosition } from '../lib/editorCommands';
 import {
   containsDropPosition,
   physicalToClientPosition,

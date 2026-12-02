@@ -9,7 +9,7 @@
 | `useWorkspace`                                                           | 标签身份、当前视图、每标签运行时记录 `TabRuntime`（编辑器实例、内容镜像、内容版本、保存队列、磁盘同步、位置）及标签代次 `tabEpoch` |
 | `useDocumentSave`                                                        | 自动／手动保存与另存为队列、图片迁移、条件写入与提交基线                                                                           |
 | `useDocumentClose`                                                       | 标签／窗口关闭协调、独立取消代次、忙碌状态及异步后的重检查                                                                         |
-| `useWindowLifecycle` + `services/windowPersistence`                      | 物理像素恢复、窗口监听及几何状态保存                                                                                               |
+| `useWindowLifecycle` + `services/windowPersistence`                      | 并行准备首屏字体与物理像素窗口位置、窗口监听及几何状态保存                                                                         |
 | `usePreferences` + `services/settingsStore`                              | 设置初始化、用户选择优先、失败重试及固定原生资源访问                                                                               |
 | `useRecovery`                                                            | 恢复副本、恢复状态与恢复列表                                                                                                       |
 | `useImagePreparation`                                                    | 延迟图片准备，保存、导出和恢复副本读取图片前共用；经 `useRecovery` 的返回值提供                                                    |
@@ -23,6 +23,8 @@
 | `replace` + `sourceEditorApi`                                            | 冻结匹配集、富文本格式保留、源码实时批量编辑及独立撤销边界                                                                         |
 | `useExternalChanges`                                                     | 字节版本轮询、外改提示、重载并发校验                                                                                               |
 | `useEditorView` + `position/editorPosition`                              | 输入、源码切换、选区／滚动位置                                                                                                     |
+| `EditorTab` + `editor` + `editorCommands`                                | 首次打开文稿加载富文本编辑器及插件，富文本与源码流程共用同步编辑命令                                                               |
+| `SourceEditorTab`                                                        | 首次进入文稿的源码模式时创建输入框，返回正文或切换标签后保留已使用的源码草稿与撤销历史                                             |
 | `useTypography`                                                          | 正文／代码字体与版心宽度；变更前捕获阅读位置，字体加载后恢复                                                                       |
 | `useSourceOutline` + `sourceOutline.worker`                              | 目录数据：富文本取自内容镜像，源码模式在 worker 中可取消地解析；目录跳转                                                           |
 | `EditorZoom` + `editorZoom`                                              | 编辑区缩放：控件绑定、按键与本地保存                                                                                               |

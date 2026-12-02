@@ -31,7 +31,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 vi.mock('../src/lib/dialog', () => ({ showMessage: mocks.message, confirmDialog: vi.fn() }));
-vi.mock('../src/lib/editor', () => ({ setMarkdown: vi.fn() }));
+vi.mock('../src/lib/editorCommands', () => ({ setMarkdown: vi.fn() }));
 vi.mock('../src/lib/imageOps', () => ({
   clearPendingImages: mocks.clearImages,
   restorePendingImages: mocks.installImages,

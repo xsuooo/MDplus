@@ -20,7 +20,7 @@ vi.mock('../src/lib/dialog', () => ({
   showMessage: mocks.message,
   confirmDialog: mocks.confirm,
 }));
-vi.mock('../src/lib/editor', () => ({ setMarkdown: vi.fn() }));
+vi.mock('../src/lib/editorCommands', () => ({ setMarkdown: vi.fn() }));
 vi.mock('../src/lib/store', () => ({
   getRecentFiles: async () => [],
   pushRecentFile: mocks.pushRecent,

@@ -10,7 +10,7 @@ import {
   type CodeFont,
 } from '../lib/editorFont';
 import { readEditorWidth, writeEditorWidth, type EditorWidth } from '../lib/editorWidth';
-import { refreshMermaidTheme } from '../lib/mermaid';
+import { refreshMermaidTheme } from '../lib/mermaidTheme';
 import {
   onUserInput,
   restoreRendered,

@@ -1,4 +1,4 @@
-import { refreshMermaidTheme } from './mermaid';
+import { refreshMermaidTheme } from './mermaidTheme';
 import { beginThemeFade } from './themeFade';
 
 /** Live colors keep controls editable while diagrams refresh independently. */

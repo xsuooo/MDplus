@@ -8,47 +8,52 @@ export function useSceneMotion() {
   useEffect(() => {
     const element = scene.current;
     if (!element) return;
+    const sheet = element.querySelector<HTMLElement>('.scene-sheet');
+    const slab = element.querySelector<HTMLElement>('.scene-slab');
+    if (!sheet || !slab) return;
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
     let frame: number | null = null;
-    let previous = 0;
+    let previous: number | null = null;
     let bounds: DOMRect | null = null;
     let target = { x: 0, y: 0 };
     let x: SceneSpring = { position: 0, velocity: 0 };
     let y: SceneSpring = { position: 0, velocity: 0 };
 
     const paint = () => {
-      element.style.setProperty('--scene-x', x.position.toFixed(4));
-      element.style.setProperty('--scene-y', y.position.toFixed(4));
+      sheet.style.translate = `${(-10 * x.position).toFixed(2)}px ${(-8 * y.position).toFixed(2)}px`;
+      slab.style.translate = `${(14 * x.position).toFixed(2)}px ${(11 * y.position).toFixed(2)}px`;
     };
     const reset = () => {
       if (frame !== null) cancelAnimationFrame(frame);
       frame = null;
-      previous = 0;
+      previous = null;
+      bounds = null;
       target = { x: 0, y: 0 };
       x = { position: 0, velocity: 0 };
       y = { position: 0, velocity: 0 };
       element.classList.remove('scene-in-motion');
-      paint();
+      sheet.style.removeProperty('translate');
+      slab.style.removeProperty('translate');
     };
     const tick = (time: number) => {
-      const seconds = previous ? (time - previous) / 1000 : 1 / 60;
+      const seconds = (time - (previous ?? time)) / 1000;
       previous = time;
       x = stepSceneSpring(x, target.x, seconds);
       y = stepSceneSpring(y, target.y, seconds);
-      paint();
       if (sceneSpringSettled(x, target.x) && sceneSpringSettled(y, target.y)) {
         x = { position: target.x, velocity: 0 };
         y = { position: target.y, velocity: 0 };
-        paint();
         element.classList.remove('scene-in-motion');
         frame = null;
-        previous = 0;
+        previous = null;
       } else {
         frame = requestAnimationFrame(tick);
       }
+      paint();
     };
     const start = () => {
       if (frame !== null || preference.matches || document.hidden) return;
+      previous = performance.now();
       element.classList.add('scene-in-motion');
       frame = requestAnimationFrame(tick);
     };
