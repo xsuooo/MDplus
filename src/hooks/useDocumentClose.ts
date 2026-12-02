@@ -33,6 +33,7 @@ export function useDocumentClose(
   const closeGeneration = useRef(0);
   const confirmingClose = useRef<number | null>(null);
   const pendingWindowClose = useRef(false);
+  const pendingBatchQueue = useRef<string[]>([]);
   const flushEditor = useCallback(
     (id: string) => {
       const editor = tabRuntime.current[id]?.editor;
@@ -49,6 +50,7 @@ export function useDocumentClose(
       if (!tab || pendingWindowClose.current) return;
       const request = ++closeGeneration.current;
       confirmingClose.current = null;
+      pendingBatchQueue.current = [];
       setCloseBusy(false);
       if (needsDocumentProtection(tab, resolveContent(tab))) {
         saveRecoverySnapshot(tab);
@@ -83,6 +85,67 @@ export function useDocumentClose(
       resolveContent,
       sessionController,
     ],
+  );
+
+  const processNextBatch = useCallback(
+    async (request: number) => {
+      while (pendingBatchQueue.current.length > 0) {
+        if (closeGeneration.current !== request || pendingWindowClose.current) return;
+        const id = pendingBatchQueue.current.shift()!;
+        flushEditor(id);
+        const tab = tabsRef.current.find((item) => item.id === id);
+        if (!tab) continue;
+        if (needsDocumentProtection(tab, resolveContent(tab))) {
+          saveRecoverySnapshot(tab);
+          setPendingCloseTab(tab);
+          return;
+        }
+        const generation = tabRuntime.current[id]?.contentVersion;
+        const clean = await deleteRecoverySnapshot(id);
+        if (closeGeneration.current !== request || pendingWindowClose.current) return;
+        const current = tabsRef.current.find((item) => item.id === id);
+        if (!current) continue;
+        if (
+          tabRuntime.current[id]?.contentVersion !== generation ||
+          needsDocumentProtection(current, resolveContent(current))
+        ) {
+          saveRecoverySnapshot(current);
+          setPendingCloseTab(current);
+          return;
+        }
+        if (!clean) {
+          pendingBatchQueue.current = [];
+          await showMessage('无法清理恢复副本，本次关闭已取消。请重试。', 'error');
+          return;
+        }
+        sessionController?.forgetClosedTab?.(current);
+        removeTab(id);
+      }
+    },
+    [
+      deleteRecoverySnapshot,
+      flushEditor,
+      removeTab,
+      resolveContent,
+      saveRecoverySnapshot,
+      sessionController,
+      setPendingCloseTab,
+      tabRuntime,
+      tabsRef,
+    ],
+  );
+
+  const closeTabsRequest = useCallback(
+    (ids: string[]) => {
+      if (!ids.length || pendingWindowClose.current) return;
+      const request = ++closeGeneration.current;
+      confirmingClose.current = null;
+      setCloseBusy(false);
+      setPendingCloseTab(null);
+      pendingBatchQueue.current = [...ids];
+      void processNextBatch(request);
+    },
+    [processNextBatch, setPendingCloseTab],
   );
 
   // Initially clean windows and the final confirmed tab share the same barriers.
@@ -151,6 +214,7 @@ export function useDocumentClose(
       if (action === 'cancel') {
         ++closeGeneration.current;
         confirmingClose.current = null;
+        pendingBatchQueue.current = [];
         setCloseBusy(false);
         setPendingCloseTab(null);
         if (pendingWindowClose.current) sessionController?.cancelClosingSession();
@@ -205,6 +269,7 @@ export function useDocumentClose(
         else if (current) sessionController?.forgetClosedTab?.(current);
         removeTab(closedId);
         if (pendingWindowClose.current) await continueWindowClose(request);
+        else if (pendingBatchQueue.current.length > 0) await processNextBatch(request);
       } catch (error) {
         if (!isCurrent()) return;
         const current = tabsRef.current.find((tab) => tab.id === closedId);
@@ -228,6 +293,7 @@ export function useDocumentClose(
       tabsRef,
       removeTab,
       continueWindowClose,
+      processNextBatch,
       doSave,
       saveRecoverySnapshot,
       resolveContent,
@@ -241,6 +307,7 @@ export function useDocumentClose(
     if (pendingWindowClose.current) return;
     const request = ++closeGeneration.current;
     confirmingClose.current = null;
+    pendingBatchQueue.current = [];
     setCloseBusy(false);
     pendingWindowClose.current = true;
     sessionController?.captureClosingSession();
@@ -277,5 +344,12 @@ export function useDocumentClose(
     void beginWindowClose();
   }, [beginWindowClose]);
 
-  return { pendingCloseTab, closeBusy, closeTabRequest, confirmClose, handleWindowClose };
+  return {
+    pendingCloseTab,
+    closeBusy,
+    closeTabRequest,
+    closeTabsRequest,
+    confirmClose,
+    handleWindowClose,
+  };
 }

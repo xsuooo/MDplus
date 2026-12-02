@@ -644,6 +644,12 @@ export function createNativeMocks(options: NativeMockOptions = {}) {
         return null;
       case 'plugin:dialog|message':
         return args.buttons === 'YesNo' ? 'No' : 'Ok';
+      case 'list_workspace_files':
+        string(args.root, 'root');
+        return [];
+      case 'reveal_in_explorer':
+        string(args.path, 'path');
+        return;
       default:
         throw new Error(`Native fixture: unmocked IPC: ${command}`);
     }

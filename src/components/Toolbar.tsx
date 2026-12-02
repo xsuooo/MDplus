@@ -35,6 +35,8 @@ interface ToolbarProps {
   onNewExample: () => void;
   onSave: () => void;
   onSaveAs: () => void;
+  onOpenFolder?: () => void;
+  onCopyRichText?: () => void;
   onInsertImage: () => void;
   pickingImage: boolean;
   onExportHTML: () => void;
@@ -63,6 +65,8 @@ export const Toolbar = memo(function Toolbar(props: ToolbarProps) {
     onNewExample,
     onSave,
     onSaveAs,
+    onOpenFolder,
+    onCopyRichText,
     onInsertImage,
     pickingImage,
     onExportHTML,
@@ -219,7 +223,21 @@ export const Toolbar = memo(function Toolbar(props: ToolbarProps) {
               <button role="menuitem" onClick={onSaveAs} disabled={!hasActiveTab || saving}>
                 另存为
               </button>
+              {onOpenFolder && (
+                <button role="menuitem" onClick={onOpenFolder}>
+                  打开文件夹…
+                </button>
+              )}
               <div className="toolbar-menu-separator" role="separator" />
+              {onCopyRichText && (
+                <button
+                  role="menuitem"
+                  onClick={onCopyRichText}
+                  disabled={!hasActiveTab || exporting}
+                >
+                  复制为富文本
+                </button>
+              )}
               <button role="menuitem" onClick={onExportHTML} disabled={!hasActiveTab || exporting}>
                 导出为 HTML
               </button>

@@ -15,6 +15,7 @@ mod safe_files;
 mod safe_files_tests;
 mod settings;
 mod update_guard;
+mod workspace_fs;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -471,7 +472,9 @@ pub fn run() {
             recovery::list_recovery_snapshots,
             recovery::read_recovery_snapshot,
             recovery::delete_recovery_snapshot,
-            external_link::open_external_link
+            external_link::open_external_link,
+            workspace_fs::list_workspace_files,
+            workspace_fs::reveal_in_explorer
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

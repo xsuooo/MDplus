@@ -322,6 +322,19 @@ export function useWorkspace(initialTabs: Tab[] = []) {
     }
   }, []);
 
+  const reorderTab = useCallback((fromId: string, toId: string) => {
+    if (fromId === toId) return;
+    const list = tabsRef.current;
+    const fromIndex = list.findIndex((t) => t.id === fromId);
+    const toIndex = list.findIndex((t) => t.id === toId);
+    if (fromIndex < 0 || toIndex < 0) return;
+    const next = [...list];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+    tabsRef.current = next;
+    setTabs(next);
+  }, []);
+
   return {
     tabs,
     setTabs,
@@ -352,6 +365,7 @@ export function useWorkspace(initialTabs: Tab[] = []) {
     pauseAutoSave,
     addTab,
     removeTab,
+    reorderTab,
   };
 }
 export type Workspace = ReturnType<typeof useWorkspace>;

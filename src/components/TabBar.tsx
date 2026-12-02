@@ -1,9 +1,9 @@
-import { memo, useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Tab } from '../lib/types';
 import { TAB_WHEEL_INITIAL, wheelStep, type TabWheelDirection } from '../lib/tabWheel';
 import { IconClose, IconPlus } from './icons';
 import { displayPath } from '../lib/paths';
-import { formatActionShortcuts, type ShortcutBindings } from '../lib/shortcuts';
+import { formatActionShortcuts, isComposingEvent, type ShortcutBindings } from '../lib/shortcuts';
 
 interface TabBarProps {
   bindings: ShortcutBindings;
@@ -11,8 +11,19 @@ interface TabBarProps {
   activeId: string | null;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
+  onCloseOthers?: (id: string) => void;
+  onCloseRight?: (id: string) => void;
+  onCopyPath?: (path: string) => void;
+  onRevealInExplorer?: (path: string) => void;
+  onReorder?: (fromId: string, toId: string) => void;
   onNew: () => void;
   onWheelSwitch?: (direction: TabWheelDirection) => void;
+}
+
+interface TabContextMenu {
+  tabId: string;
+  x: number;
+  y: number;
 }
 
 function TabTitle({ title }: { title: string }) {
@@ -31,15 +42,24 @@ export const TabBar = memo(function TabBar({
   activeId,
   onSelect,
   onClose,
+  onCloseOthers,
+  onCloseRight,
+  onCopyPath,
+  onRevealInExplorer,
+  onReorder,
   onNew,
   onWheelSwitch,
 }: TabBarProps) {
   const tabRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const barRef = useRef<HTMLDivElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const wheelState = useRef({ ...TAB_WHEEL_INITIAL });
   const wheelHandler = useRef(onWheelSwitch);
   const pendingFocus = useRef<{ id: string; frame: number } | null>(null);
+  const [contextMenu, setContextMenu] = useState<TabContextMenu | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   wheelHandler.current = onWheelSwitch;
   const tabCount = tabs.length;
   const newShortcut = formatActionShortcuts(bindings, 'new');
@@ -94,6 +114,32 @@ export const TabBar = memo(function TabBar({
     return () => bar.removeEventListener('wheel', onWheel);
   }, [tabCount]);
 
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onMouseDown = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setContextMenu(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isComposingEvent(event)) {
+        event.preventDefault();
+        setContextMenu(null);
+      }
+    };
+    const onDismiss = () => setContextMenu(null);
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('blur', onDismiss);
+    window.addEventListener('resize', onDismiss);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('blur', onDismiss);
+      window.removeEventListener('resize', onDismiss);
+    };
+  }, [contextMenu]);
+
   const focusTab = (id: string) => {
     if (pendingFocus.current) cancelAnimationFrame(pendingFocus.current.frame);
     pendingFocus.current = {
@@ -117,6 +163,11 @@ export const TabBar = memo(function TabBar({
 
   if (!tabs.length) return null;
 
+  const menuTab = contextMenu ? (tabs.find((t) => t.id === contextMenu.tabId) ?? null) : null;
+  const menuTabIndex = menuTab ? tabs.findIndex((t) => t.id === menuTab.id) : -1;
+  const menuLeft = contextMenu ? Math.min(contextMenu.x, Math.max(12, window.innerWidth - 212)) : 0;
+  const menuTop = contextMenu ? Math.min(contextMenu.y, Math.max(12, window.innerHeight - 220)) : 0;
+
   return (
     <div className="tabbar" role="tablist" aria-label="打开的文档" ref={barRef}>
       <div className="tabbar-tabs" ref={stripRef}>
@@ -124,12 +175,53 @@ export const TabBar = memo(function TabBar({
           <div
             key={tab.id}
             role="tab"
-            className={`tab${tab.id === activeId ? ' active' : ''}`}
+            className={`tab${tab.id === activeId ? ' active' : ''}${draggingId === tab.id ? ' tab-dragging' : ''}${dropTargetId === tab.id && draggingId !== tab.id ? ' tab-drop-target' : ''}`}
+            draggable={Boolean(onReorder) && tabs.length > 1}
+            onDragStart={(event) => {
+              if (!onReorder || tabs.length <= 1) return;
+              setDraggingId(tab.id);
+              setContextMenu(null);
+              event.dataTransfer.effectAllowed = 'move';
+              event.dataTransfer.setData('text/plain', tab.id);
+            }}
+            onDragOver={(event) => {
+              if (!draggingId || draggingId === tab.id || !onReorder) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'move';
+              if (dropTargetId !== tab.id) setDropTargetId(tab.id);
+            }}
+            onDrop={(event) => {
+              if (!draggingId || draggingId === tab.id || !onReorder) return;
+              event.preventDefault();
+              onReorder(draggingId, tab.id);
+              setDraggingId(null);
+              setDropTargetId(null);
+            }}
+            onDragEnd={() => {
+              setDraggingId(null);
+              setDropTargetId(null);
+            }}
+            onMouseDown={(event) => {
+              // Prevent browser autoscroll on middle-click so auxclick closes cleanly.
+              if (event.button === 1) event.preventDefault();
+            }}
+            onAuxClick={(event) => {
+              if (event.button !== 1) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setContextMenu(null);
+              onClose(tab.id);
+            }}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setContextMenu({ tabId: tab.id, x: event.clientX, y: event.clientY });
+            }}
             onClick={() => {
               if (pendingFocus.current) {
                 cancelAnimationFrame(pendingFocus.current.frame);
                 pendingFocus.current = null;
               }
+              setContextMenu(null);
               onSelect(tab.id);
             }}
             ref={(element) => {
@@ -191,6 +283,83 @@ export const TabBar = memo(function TabBar({
       >
         <IconPlus size={14} strokeWidth={1.8} aria-hidden="true" />
       </button>
+      {menuTab && (
+        <div
+          ref={menuRef}
+          className="tab-context-menu"
+          role="menu"
+          aria-label="标签操作"
+          style={{ left: `${menuLeft}px`, top: `${menuTop}px` }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setContextMenu(null);
+              onClose(menuTab.id);
+            }}
+          >
+            关闭当前标签
+          </button>
+          {onCloseOthers && (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={tabs.length <= 1}
+              onClick={() => {
+                setContextMenu(null);
+                onCloseOthers(menuTab.id);
+              }}
+            >
+              关闭其他标签
+            </button>
+          )}
+          {onCloseRight && (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={menuTabIndex < 0 || menuTabIndex >= tabs.length - 1}
+              onClick={() => {
+                setContextMenu(null);
+                onCloseRight(menuTab.id);
+              }}
+            >
+              关闭右侧标签
+            </button>
+          )}
+          {(onCopyPath || onRevealInExplorer) && (
+            <div className="toolbar-menu-separator" role="separator" />
+          )}
+          {onCopyPath && (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!menuTab.path}
+              onClick={() => {
+                const path = menuTab.path;
+                setContextMenu(null);
+                if (path) onCopyPath(displayPath(path));
+              }}
+            >
+              复制文件路径
+            </button>
+          )}
+          {onRevealInExplorer && (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!menuTab.path}
+              onClick={() => {
+                const path = menuTab.path;
+                setContextMenu(null);
+                if (path) onRevealInExplorer(path);
+              }}
+            >
+              在资源管理器中显示
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 });
