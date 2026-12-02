@@ -241,7 +241,7 @@ export async function runAppSafetyRegression(testCase: SafetyCase): Promise<stri
   let failDestroy = testCase === 'window-destroy-failure';
   let failWindowRead = testCase === 'window-restore-failure';
   if (testCase.startsWith('settings-')) store.set('theme-mode', 'dark');
-  if (holdSettingsRead) store.set('theme-mode', 'system');
+  if (holdSettingsRead) store.set('theme-mode', 'light');
   const unhandled: unknown[] = [];
   const onUnhandled = (event: PromiseRejectionEvent) => {
     unhandled.push(event.reason);
@@ -599,11 +599,10 @@ export async function runAppSafetyRegression(testCase: SafetyCase): Promise<stri
       'Mounting the application changed the stored theme without user intent',
     );
     click('button[aria-label="切换主题,当前为深色"]');
-    await until(() => store.get('theme-mode') === 'system', 'explicit system theme persisted');
+    await until(() => store.get('theme-mode') === 'light', 'explicit light theme persisted');
     check(
-      document.documentElement.dataset.theme ===
-        (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
-      'Stored system choice did not resolve to the system appearance',
+      document.documentElement.dataset.theme === 'light',
+      'Stored light choice did not apply the light appearance',
     );
     return `${testCase}: saved dark preference survives startup; explicit choice still persists`;
   }
@@ -636,7 +635,7 @@ export async function runAppSafetyRegression(testCase: SafetyCase): Promise<stri
     click('button[aria-label="重试设置"]');
     await until(() => !document.querySelector('[data-settings-error]'), 'settings retry completes');
     check(
-      store.get('theme-mode') === (testCase === 'settings-read-failure-retry' ? 'dark' : 'system'),
+      store.get('theme-mode') === (testCase === 'settings-read-failure-retry' ? 'dark' : 'light'),
       'Retry lost saved or user-selected preference',
     );
     if (testCase === 'settings-read-failure-retry')
@@ -657,7 +656,7 @@ export async function runAppSafetyRegression(testCase: SafetyCase): Promise<stri
     // before their complete load establishes a CAS baseline. Intent is visible
     // immediately, but disk must remain unchanged until this read is released.
     check(
-      store.get('theme-mode') === 'system',
+      store.get('theme-mode') === 'light',
       'Preference was written before its baseline was read',
     );
     check(
@@ -746,7 +745,7 @@ export async function runAppSafetyRegression(testCase: SafetyCase): Promise<stri
       'button[aria-label^="切换主题"]',
     )!;
     const label = themeButton.getAttribute('aria-label')!;
-    const nextMode = label.includes('浅色') ? 'dark' : label.includes('深色') ? 'system' : 'light';
+    const nextMode = label.includes('浅色') ? 'dark' : 'light';
     // The UI fallback can differ from the already-retried disk snapshot. A user
     // choice may therefore equal the stored value: verify its explicit save
     // request, not a value-difference log that intentionally excludes metadata saves.

@@ -73,13 +73,13 @@ describe('preference recovery and user choice ordering', () => {
     const hook = renderHook(() => usePreferences(setSource));
     const bindings = { ...DEFAULT_SHORTCUTS, new: null };
     await act(async () => {
-      hook.result.current.changeThemeMode('system');
+      hook.result.current.changeThemeMode('light');
       hook.result.current.changeOutlineOpen(false);
       hook.result.current.changeShortcuts(bindings);
       hook.result.current.changeSourcePreference(false);
       read.resolve(saved());
     });
-    expect(hook.result.current.themeMode).toBe('system');
+    expect(hook.result.current.themeMode).toBe('light');
     expect(hook.result.current.outlineOpen).toBe(false);
     expect(hook.result.current.shortcuts).toEqual(bindings);
     expect(setSource).not.toHaveBeenCalled();
@@ -90,11 +90,11 @@ describe('preference recovery and user choice ordering', () => {
     const setSource = vi.fn();
     const hook = renderHook(() => usePreferences(setSource));
     await act(async () => {});
-    await act(async () => hook.result.current.changeThemeMode('system'));
+    await act(async () => hook.result.current.changeThemeMode('light'));
     expect(hook.result.current.settingsError).toBe('save');
-    expect(hook.result.current.themeMode).toBe('system');
+    expect(hook.result.current.themeMode).toBe('light');
     await act(() => hook.result.current.retrySettings());
-    expect(mocks.theme.mock.calls).toEqual([['system'], ['system']]);
+    expect(mocks.theme.mock.calls).toEqual([['light'], ['light']]);
     expect(hook.result.current.settingsError).toBeNull();
   });
 
@@ -110,12 +110,12 @@ describe('preference recovery and user choice ordering', () => {
     await act(async () => {});
     await act(async () => {
       hook.result.current.changeThemeMode('light');
-      hook.result.current.changeThemeMode('system');
+      hook.result.current.changeThemeMode('dark');
       old.resolve();
     });
     await act(() => hook.result.current.retrySettings());
-    expect(mocks.theme.mock.calls).toEqual([['light'], ['system']]);
-    expect(hook.result.current.themeMode).toBe('system');
+    expect(mocks.theme.mock.calls).toEqual([['light'], ['dark']]);
+    expect(hook.result.current.themeMode).toBe('dark');
     expect(hook.result.current.settingsError).toBeNull();
   });
 

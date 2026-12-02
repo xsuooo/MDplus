@@ -7,8 +7,8 @@ import { errorMessage } from './errors';
 import { NodeSelection } from '@milkdown/prose/state';
 import type { MediaPreview } from './media';
 import { renderDiagramMedia } from './diagramRender';
-import { normalizeBodyFont } from './editorFont';
-import { afterThemeFade } from './themeFade';
+import { normalizeBodyFont, type BodyFont } from './editorFont';
+import { THEME_FADE_MS, afterThemeFade } from './themeFade';
 import { registerMermaidRenderer } from './mermaidTheme';
 
 export { refreshMermaidTheme } from './mermaidTheme';
@@ -151,6 +151,11 @@ const mermaidView =
     let renderToken = 0;
     let pendingRender: AbortController | undefined;
     let finishPendingLoad: (() => void) | undefined;
+    let warmController: AbortController | undefined;
+    let warmIdentity: string | undefined;
+    let warmTimer: ReturnType<typeof setTimeout> | undefined;
+    let leaveTimer: ReturnType<typeof setTimeout> | undefined;
+    let leaveOverlay: HTMLDivElement | undefined;
     let media: MediaPreview | undefined;
     let layout: { identity: string; width: number; height: number } | undefined;
     let previewIdentity: string | undefined;
@@ -185,41 +190,196 @@ const mermaidView =
       return theme === 'dark' ? 'dark' : 'light';
     }
 
+    function clearLeaveOverlay(): void {
+      clearTimeout(leaveTimer);
+      leaveTimer = undefined;
+      leaveOverlay?.remove();
+      leaveOverlay = undefined;
+    }
+
+    function cancelWarm(): void {
+      clearTimeout(warmTimer);
+      warmTimer = undefined;
+      warmController?.abort();
+      warmController = undefined;
+      warmIdentity = undefined;
+    }
+
+    function buildPreview(nextMedia: MediaPreview): {
+      preview: HTMLDivElement;
+      image: HTMLImageElement;
+    } {
+      const preview = document.createElement('div');
+      preview.className = 'md-mermaid-preview';
+      const image = document.createElement('img');
+      image.src = nextMedia.src;
+      image.draggable = false;
+      image.alt = 'Mermaid 图表预览';
+      image.style.width = `${nextMedia.width}px`;
+      image.style.aspectRatio = `${nextMedia.width} / ${nextMedia.height}`;
+      preview.append(image);
+      return { preview, image };
+    }
+
+    function showPreview(
+      nextPreview: HTMLDivElement,
+      nextMedia: MediaPreview,
+      crossFade: boolean,
+    ): void {
+      const reducedMotion =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const canCrossFade =
+        crossFade &&
+        !reducedMotion &&
+        displayedPreview !== undefined &&
+        displayedPreview !== nextPreview &&
+        holder.contains(displayedPreview) &&
+        holder.scrollLeft === 0 &&
+        holder.scrollWidth <= holder.clientWidth;
+
+      clearLeaveOverlay();
+      holder.className = 'md-mermaid-holder';
+      if (canCrossFade && displayedPreview) {
+        const overlay = displayedPreview.cloneNode(true) as HTMLDivElement;
+        overlay.className = 'md-mermaid-preview-leaving';
+        overlay.setAttribute('aria-hidden', 'true');
+        holder.replaceChildren(nextPreview, overlay);
+        leaveOverlay = overlay;
+        // Start the opacity fade in the same frame as the surface theme transition.
+        void overlay.offsetWidth;
+        overlay.classList.add('md-mermaid-preview-leaving-active');
+        const finishLeave = () => {
+          if (leaveOverlay === overlay) clearLeaveOverlay();
+        };
+        overlay.addEventListener('transitionend', finishLeave, { once: true });
+        leaveTimer = setTimeout(finishLeave, THEME_FADE_MS + 60);
+      } else if (holder.firstElementChild !== nextPreview || holder.childElementCount !== 1) {
+        holder.replaceChildren(nextPreview);
+      }
+      displayedPreview = nextPreview;
+      media = nextMedia;
+      enlarge.disabled = !onPreview;
+      dom.classList.remove('loading');
+    }
+
+    function scheduleWarmAlternate(
+      code: string,
+      identity: string,
+      font: BodyFont,
+      alternate: 'light' | 'dark',
+    ): void {
+      if (isDestroyed || isEditing || previews.has(alternate)) return;
+      if (warmIdentity === identity && (warmTimer !== undefined || warmController)) return;
+      cancelWarm();
+      warmIdentity = identity;
+      const controller = new AbortController();
+      warmController = controller;
+      warmTimer = setTimeout(() => {
+        warmTimer = undefined;
+        void (async () => {
+          try {
+            if (
+              isDestroyed ||
+              isEditing ||
+              controller.signal.aborted ||
+              previewIdentity !== identity ||
+              previews.has(alternate)
+            )
+              return;
+            await afterThemeFade();
+            if (
+              isDestroyed ||
+              isEditing ||
+              controller.signal.aborted ||
+              previewIdentity !== identity ||
+              previews.has(alternate)
+            )
+              return;
+            const nextMedia = await renderDiagramMedia(code, alternate, font, {
+              signal: controller.signal,
+              reuse: true,
+            });
+            if (
+              isDestroyed ||
+              controller.signal.aborted ||
+              previewIdentity !== identity ||
+              previews.has(alternate)
+            )
+              return;
+            if (layout?.identity === identity) {
+              nextMedia.width = layout.width;
+              nextMedia.height = layout.height;
+            }
+            const { preview, image } = buildPreview(nextMedia);
+            if (!(image.complete && image.naturalWidth > 0)) {
+              if (typeof image.decode === 'function') {
+                await image.decode();
+              } else {
+                await new Promise<void>((resolve, reject) => {
+                  image.addEventListener('load', () => resolve(), { once: true });
+                  image.addEventListener('error', () => reject(new Error('图表预热图像无法解码')), {
+                    once: true,
+                  });
+                });
+              }
+            }
+            if (
+              isDestroyed ||
+              controller.signal.aborted ||
+              previewIdentity !== identity ||
+              previews.has(alternate)
+            )
+              return;
+            previews.set(alternate, { preview, media: nextMedia });
+          } catch {
+            // Background warming is best-effort; foreground render handles failures.
+          } finally {
+            if (warmController === controller) {
+              warmController = undefined;
+              warmIdentity = undefined;
+            }
+          }
+        })();
+      }, 180);
+    }
+
     /** 异步渲染图表 */
     async function renderDiagram(code: string): Promise<void> {
       const token = ++renderToken;
       pendingRender?.abort();
-      const controller = new AbortController();
-      pendingRender = controller;
       finishPendingLoad?.();
       if (isDestroyed) return;
+      // The constructor starts rendering before ProseMirror attaches this node.
+      // Read inherited font settings only after it belongs to its actual tab.
+      if (!dom.isConnected) await Promise.resolve();
+      if (isDestroyed || token !== renderToken) return;
+      const font = normalizeBodyFont(
+        dom.closest<HTMLElement>('[data-body-font]')?.dataset.bodyFont,
+      );
+      const theme = diagramTheme();
+      const alternate: 'light' | 'dark' = theme === 'dark' ? 'light' : 'dark';
+      const identity = `${font}\0${code}`;
+      if (previewIdentity !== identity) cancelWarm();
+      const cached = previewIdentity === identity ? previews.get(theme) : undefined;
+      if (cached) {
+        // Editing only detaches the decoded preview. An unchanged blur or a
+        // return to this theme restores it synchronously without flashing controls.
+        const shouldCrossFade =
+          displayedPreview !== undefined && displayedPreview !== cached.preview;
+        showPreview(cached.preview, cached.media, shouldCrossFade);
+        scheduleWarmAlternate(code, identity, font, alternate);
+        return;
+      }
+
+      const controller = new AbortController();
+      pendingRender = controller;
       dom.classList.add('loading');
       enlarge.disabled = true;
       let preview: HTMLDivElement | undefined;
 
       try {
-        // The constructor starts rendering before ProseMirror attaches this node.
-        // Read inherited font settings only after it belongs to its actual tab.
-        if (!dom.isConnected) await Promise.resolve();
-        if (isDestroyed || token !== renderToken) return;
-        const font = normalizeBodyFont(
-          dom.closest<HTMLElement>('[data-body-font]')?.dataset.bodyFont,
-        );
-        const theme = diagramTheme();
-        const identity = `${font}\0${code}`;
-        const cached = previewIdentity === identity ? previews.get(theme) : undefined;
-        if (cached) {
-          // Editing only detaches the decoded preview. An unchanged blur or a
-          // return to this theme can restore it synchronously, without encoding.
-          holder.className = 'md-mermaid-holder';
-          if (holder.firstElementChild !== cached.preview || holder.childElementCount !== 1)
-            holder.replaceChildren(cached.preview);
-          displayedPreview = cached.preview;
-          media = cached.media;
-          enlarge.disabled = !onPreview;
-          dom.classList.remove('loading');
-          return;
-        }
+        clearLeaveOverlay();
         holder.className = 'md-mermaid-holder';
         if (displayedPreview) {
           if (holder.firstElementChild !== displayedPreview || holder.childElementCount !== 1)
@@ -241,15 +401,10 @@ const mermaidView =
           nextMedia.height = layout.height;
         } else layout = { identity, width: nextMedia.width, height: nextMedia.height };
         // Load the replacement invisibly without collapsing the current diagram.
-        preview = document.createElement('div');
-        preview.className = 'md-mermaid-preview md-mermaid-preview-pending';
-        const image = document.createElement('img');
-        image.src = nextMedia.src;
-        image.draggable = false;
-        image.alt = 'Mermaid 图表预览';
-        image.style.width = `${nextMedia.width}px`;
-        image.style.aspectRatio = `${nextMedia.width} / ${nextMedia.height}`;
-        preview.append(image);
+        const built = buildPreview(nextMedia);
+        preview = built.preview;
+        const image = built.image;
+        preview.classList.add('md-mermaid-preview-pending');
         const ready = new Promise<void>((resolve, reject) => {
           const cleanup = () => {
             image.removeEventListener('load', finish);
@@ -275,21 +430,20 @@ const mermaidView =
           return;
         }
         preview.classList.remove('md-mermaid-preview-pending');
-        holder.className = 'md-mermaid-holder';
-        holder.replaceChildren(preview);
+        const sameDiagram = previewIdentity === identity;
         // Retain only the current source/font's two decoded theme variants.
-        if (previewIdentity !== identity) {
+        if (!sameDiagram) {
           previews.clear();
           previewIdentity = identity;
         }
         previews.set(theme, { preview, media: nextMedia });
-        displayedPreview = preview;
-        media = nextMedia;
-        enlarge.disabled = !onPreview;
-        dom.classList.remove('loading');
+        showPreview(preview, nextMedia, sameDiagram);
+        scheduleWarmAlternate(code, identity, font, alternate);
       } catch (err) {
         preview?.remove();
         if (isDestroyed || token !== renderToken) return;
+        clearLeaveOverlay();
+        cancelWarm();
         media = undefined;
         displayedPreview = undefined;
         enlarge.disabled = true;
@@ -308,6 +462,8 @@ const mermaidView =
       renderToken += 1;
       pendingRender?.abort();
       finishPendingLoad?.();
+      cancelWarm();
+      clearLeaveOverlay();
       dom.classList.remove('loading');
       holder.className = 'md-mermaid-holder md-mermaid-editing';
       const ta = document.createElement('textarea');
@@ -399,6 +555,8 @@ const mermaidView =
         isDestroyed = true;
         pendingRender?.abort();
         finishPendingLoad?.();
+        cancelWarm();
+        clearLeaveOverlay();
         previews.clear();
         displayedPreview = undefined;
         unregisterRenderer();

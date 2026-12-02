@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 $manifest=Get-Content C:\Phase1Input\manifest.json -Raw|ConvertFrom-Json
 if($env:COMPUTERNAME-eq $manifest.host -or !(Test-Path C:\Phase1Results)){throw 'Refusing host execution'}
 Add-Type -AssemblyName UIAutomationClient
@@ -26,8 +26,8 @@ try{
   $result.initialInk=Get-PreviewInk (ByName 'Mermaid 图表预览')
   $before=(ByName 'Mermaid 图表预览').Current.BoundingRectangle
   Check ($before.Width-gt 100 -and $before.Height-lt 200) 'Initial native diagram has compact dimensions'
-  foreach($cycle in 1..3){
-    $button=@('切换主题,当前为深色','切换主题,当前为跟随系统','切换主题,当前为浅色')|ForEach-Object {ByName $_}|Where-Object {$null-ne $_}|Select-Object -First 1
+  foreach($cycle in 1..2){
+    $button=@('切换主题,当前为深色','切换主题,当前为浅色')|ForEach-Object {ByName $_}|Where-Object {$null-ne $_}|Select-Object -First 1
     $mode=$button.Current.Name
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     $end=(Get-Date).AddSeconds(5)

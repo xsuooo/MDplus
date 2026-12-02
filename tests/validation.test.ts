@@ -34,6 +34,7 @@ describe('persisted settings validation', () => {
 
   it('falls back to safe preference values', () => {
     expect(sanitizeThemeMode('dark')).toBe('dark');
+    expect(sanitizeThemeMode('system')).toBe('light');
     expect(sanitizeThemeMode('invalid')).toBe('light');
     expect(sanitizeSourceMode(true)).toBe(true);
     expect(sanitizeSourceMode('true')).toBe(false);

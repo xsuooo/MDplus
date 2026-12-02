@@ -28,7 +28,7 @@ export function sanitizeRecentFiles(value: unknown, max = 10): RecentFile[] {
 }
 
 export function sanitizeThemeMode(value: unknown): ThemeMode {
-  return value === 'light' || value === 'dark' || value === 'system' ? value : 'light';
+  return value === 'dark' ? 'dark' : 'light';
 }
 
 export function sanitizeSourceMode(value: unknown): boolean {

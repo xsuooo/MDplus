@@ -7,8 +7,7 @@ import '../../src/styles/global.css';
 
 export const appearanceCases = [
   'images-centered',
-  'theme-system-light',
-  'theme-system-change',
+  'theme-diagram-reuse',
   'font-presets',
   'theme-colors',
   'theme-source-colors',
@@ -114,14 +113,6 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
   }
 
   const nativeMatchMedia = window.matchMedia.bind(window);
-  const media = new EventTarget();
-  let dark = false;
-  Object.assign(media, { media: '(prefers-color-scheme: dark)' });
-  Object.defineProperty(media, 'matches', { get: () => dark });
-  window.matchMedia = (query) => {
-    if (query === '(prefers-color-scheme: dark)') return media as MediaQueryList;
-    return nativeMatchMedia(query);
-  };
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -269,7 +260,6 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
       for (const [label, theme] of [
         ['浅色', 'dark'],
         ['深色', 'light'],
-        ['跟随系统', 'light'],
       ]) {
         click(`button[aria-label="切换主题,当前为${label}"]`);
         await until(
@@ -312,7 +302,7 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
           tokenColor('--brand-tile'),
         'Brand tile does not follow its theme token',
       );
-      return `${testCase}: 300 list items and 12 code blocks start no theme animation (${onChrome} on the app chrome); status bar stays put through all three modes; brand mark needs no filter`;
+      return `${testCase}: 300 list items and 12 code blocks start no theme animation (${onChrome} on the app chrome); status bar stays put through both modes; brand mark needs no filter`;
     }
     if (
       [
@@ -339,6 +329,8 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
       const scrollTop = scroller.scrollTop;
       const holder = document.querySelector<HTMLElement>('.md-mermaid-holder')!;
       const initialBox = holder.getBoundingClientRect();
+      const initialDiagramSrc =
+        holder.querySelector<HTMLImageElement>('.md-mermaid-preview img')?.src;
       const before = source?.value;
       const { default: mermaid } = await import('mermaid');
       const renderDiagram = mermaid.render;
@@ -354,8 +346,10 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
       await until(() => document.querySelector('button[aria-label="切换主题,当前为深色"]'));
       if (testCase === 'theme-rapid-toggle') {
         click('button[aria-label="切换主题,当前为深色"]');
-        await until(() => document.querySelector('button[aria-label="切换主题,当前为跟随系统"]'));
-        click('button[aria-label="切换主题,当前为跟随系统"]');
+        await until(() => document.querySelector('button[aria-label="切换主题,当前为浅色"]'));
+        click('button[aria-label="切换主题,当前为浅色"]');
+        await until(() => document.querySelector('button[aria-label="切换主题,当前为深色"]'));
+        click('button[aria-label="切换主题,当前为深色"]');
         await until(() => document.documentElement.dataset.theme === 'light' && ready());
       } else if (testCase === 'theme-reduced-motion') {
         check(
@@ -478,7 +472,11 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
         await fade.finished;
         check(diagramRenders === 0, 'Diagram layout started while the surfaces were still fading');
         await until(ready);
-        check(diagramRenders > 0, 'Theme change never re-rendered the diagram');
+        check(
+          holder.querySelector<HTMLImageElement>('.md-mermaid-preview img')?.src !==
+            initialDiagramSrc,
+          'Theme change never updated the diagram to the dark theme',
+        );
       }
       await settleAnimations();
       const expectedBackground = tokenColor('--editor-bg');
@@ -541,48 +539,40 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
       }
       return `${testCase}: all six offline code-pair faces loaded; independent presets persisted without editing content`;
     }
-    click('button[aria-label="切换主题,当前为浅色"]');
-    await until(() => document.documentElement.dataset.theme === 'dark' && ready());
-    click('button[aria-label="切换主题,当前为深色"]');
-    await until(() => document.documentElement.dataset.theme === 'light' && ready());
     await document.fonts.ready;
     await settleAnimations();
-    const frame = document.querySelector<HTMLImageElement>('.md-mermaid-holder img')!;
+    const lightFrame = document.querySelector<HTMLImageElement>('.md-mermaid-preview img')!;
     const scroller = document.querySelector<HTMLElement>('.milkdown-container')!;
     document.querySelector<HTMLElement>('.editor-area')!.style.setProperty('--editor-zoom', '1.2');
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
     scroller.scrollTop = 700;
     const top = scroller.scrollTop;
-    const box = frame.getBoundingClientRect();
-    if (testCase === 'theme-system-light') {
-      click('button[aria-label="切换主题,当前为跟随系统"]');
-      await until(() => document.querySelector('button[aria-label="切换主题,当前为浅色"]'));
-      check(
-        !document.querySelector('.md-mermaid-node.loading'),
-        'System-light to light unnecessarily rerenders Mermaid',
-      );
-      check(
-        document.querySelector('.md-mermaid-holder img') === frame,
-        'Unchanged resolved theme replaced the diagram',
-      );
-      check(scroller.scrollTop === top, 'Unchanged resolved theme moved the scroll position');
-      const after = frame.getBoundingClientRect();
-      check(
-        after.top === box.top && after.height === box.height && after.width === box.width,
-        `Unchanged resolved theme moved or resized the diagram at 120% zoom: ${JSON.stringify(box.toJSON())} => ${JSON.stringify(after.toJSON())}`,
-      );
-    } else {
-      dark = true;
-      media.dispatchEvent(new Event('change'));
-      await until(() => document.documentElement.dataset.theme === 'dark');
-      await until(ready);
-      check(
-        document.querySelector('.md-mermaid-holder img') !== frame,
-        'System color change kept the old diagram theme',
-      );
-    }
-    return `${testCase}: real App theme control and Mermaid lifecycle passed`;
+    const box = lightFrame.getBoundingClientRect();
+    click('button[aria-label="切换主题,当前为浅色"]');
+    await until(() => document.documentElement.dataset.theme === 'dark' && ready());
+    await settleAnimations();
+    const darkFrame = document.querySelector<HTMLImageElement>('.md-mermaid-preview img')!;
+    check(darkFrame !== lightFrame, 'Dark theme kept the light diagram image');
+    check(darkFrame.src !== lightFrame.src, 'Dark theme reused light diagram markup');
+    click('button[aria-label="切换主题,当前为深色"]');
+    await until(() => document.documentElement.dataset.theme === 'light');
+    check(
+      !document.querySelector('.md-mermaid-node.loading'),
+      'Returning to cached light theme unexpectedly entered loading state',
+    );
+    check(
+      document.querySelector('.md-mermaid-preview img') === lightFrame,
+      'Returning to light theme replaced the cached decoded diagram',
+    );
+    await settleAnimations();
+    check(scroller.scrollTop === top, 'Cached theme round-trip moved the scroll position');
+    const after = lightFrame.getBoundingClientRect();
+    check(
+      after.top === box.top && after.height === box.height && after.width === box.width,
+      `Cached theme round-trip moved or resized the diagram at 120% zoom: ${JSON.stringify(box.toJSON())} => ${JSON.stringify(after.toJSON())}`,
+    );
+    return `${testCase}: real App light/dark toggle reuses cached decoded diagram at 120% zoom`;
   } finally {
     restoreMermaid();
     root.unmount();

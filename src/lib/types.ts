@@ -53,8 +53,8 @@ export interface RecentFile {
   time: number;
 }
 
-/** 主题模式 */
-export type ThemeMode = 'system' | 'light' | 'dark';
+/** 主题模式：浅色或深色 */
+export type ThemeMode = 'light' | 'dark';
 
 /** 编辑器更新回调负载 */
 export interface EditorUpdate {

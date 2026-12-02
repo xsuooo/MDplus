@@ -1,6 +1,7 @@
 import { bodyFamily, embeddedFonts, blobDataURL } from './fontResources';
 import { BODY_FONTS, type BodyFont } from './editorFont';
 import { diagramPreview, type MediaPreview } from './media';
+import { afterThemeFade } from './themeFade';
 
 let queue: Promise<unknown> = Promise.resolve();
 type DiagramMedia = MediaPreview & { kind: 'diagram' };
@@ -147,7 +148,11 @@ async function renderUncached(
   const { default: mermaid } = await import('mermaid');
   const task = queue.then(async () => {
     requireConsumer(isNeeded);
+    await afterThemeFade();
+    requireConsumer(isNeeded);
     await afterPaint();
+    requireConsumer(isNeeded);
+    await afterThemeFade();
     requireConsumer(isNeeded);
     // Strict rendering measures loaded app fonts; previews use inert SVG images.
     // Never call Mermaid's interactive bindFunctions.

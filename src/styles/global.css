@@ -467,9 +467,7 @@ summary {
   border-bottom: none;
   cursor: pointer;
   max-width: 220px;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out);
+  transition: var(--theme-transition);
 }
 
 .tab:hover:not(.active) {
@@ -584,8 +582,8 @@ summary {
   min-height: 0;
   overflow: hidden;
   transition:
-    background-color var(--motion-layout) var(--ease-out),
-    border-color var(--motion-layout) var(--ease-out);
+    background-color var(--motion-theme) var(--ease-out),
+    border-color var(--motion-theme) var(--ease-out);
 }
 
 .outline.collapsed {
@@ -1061,8 +1059,8 @@ summary {
   flex-shrink: 0;
   white-space: nowrap;
   transition:
-    background-color var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out);
+    background-color var(--motion-theme) var(--ease-out),
+    color var(--motion-theme) var(--ease-out);
 }
 .statusbar-theme:hover {
   background: var(--bg-hover);
@@ -1071,12 +1069,6 @@ summary {
 .statusbar-theme svg {
   display: block;
   flex-shrink: 0;
-}
-/* The three mode names differ in length. One fixed slot keeps the status bar still while the
-   button cycles through them. */
-.statusbar-theme-mode .statusbar-label {
-  min-width: 4em;
-  text-align: left;
 }
 .typography-control {
   display: flex;
@@ -1751,6 +1743,26 @@ body.dragging::after {
   position: absolute;
   visibility: hidden;
   pointer-events: none;
+}
+.md-mermaid-preview-leaving {
+  position: absolute;
+  inset: 12px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity var(--motion-theme) var(--ease-out);
+}
+.md-mermaid-preview-leaving img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 0;
+  flex-shrink: 1;
+}
+.md-mermaid-preview-leaving.md-mermaid-preview-leaving-active {
+  opacity: 0;
 }
 .md-mermaid-node.loading .md-mermaid-holder:empty::before {
   content: '正在生成图表…';

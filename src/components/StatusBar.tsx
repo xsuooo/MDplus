@@ -1,7 +1,7 @@
 import { memo, type RefObject } from 'react';
 import { EditorZoom } from './EditorZoom';
 import type { Tab, ThemeMode } from '../lib/types';
-import { IconSun, IconMoon, IconMonitor, IconClock } from './icons';
+import { IconSun, IconMoon, IconClock } from './icons';
 import type { BodyFont, CodeFont } from '../lib/editorFont';
 import type { Appearance } from '../lib/appearance';
 import type { EditorWidth } from '../lib/editorWidth';
@@ -52,8 +52,7 @@ export const StatusBar = memo(function StatusBar({
 }: StatusBarProps) {
   const saveShortcut = formatActionShortcuts(bindings, 'save');
   const saveAction = saveShortcut ? `按 ${saveShortcut}` : '点击工具栏「保存」';
-  const next: ThemeMode =
-    themeMode === 'system' ? 'light' : themeMode === 'light' ? 'dark' : 'system';
+  const next: ThemeMode = themeMode === 'light' ? 'dark' : 'light';
   const displaySaveState =
     tab && !tab.path && saveState !== 'saving' && saveState !== 'paused'
       ? 'unsaved'
@@ -85,7 +84,7 @@ export const StatusBar = memo(function StatusBar({
     recoveryStatus !== 'idle' &&
     (recoveryStatus !== 'protected' ||
       (displaySaveState !== 'saved' && displaySaveState !== 'idle'));
-  const themeLabel = themeMode === 'system' ? '跟随系统' : themeMode === 'light' ? '浅色' : '深色';
+  const themeLabel = themeMode === 'light' ? '浅色' : '深色';
 
   return (
     <footer className="statusbar" aria-label="文稿状态栏">
@@ -175,8 +174,6 @@ export const StatusBar = memo(function StatusBar({
           >
             {themeMode === 'dark' ? (
               <IconMoon size={13} aria-hidden="true" />
-            ) : themeMode === 'system' ? (
-              <IconMonitor size={13} aria-hidden="true" />
             ) : (
               <IconSun size={13} aria-hidden="true" />
             )}

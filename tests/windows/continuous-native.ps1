@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 $manifest=Get-Content C:\Phase1Input\manifest.json -Raw|ConvertFrom-Json
 if($env:COMPUTERNAME-eq $manifest.host -or !(Test-Path C:\Phase1Results)){throw 'Refusing host execution'}
 if((Test-Path C:\Phase1Results\continuous-native.json) -or (Test-Path -LiteralPath 'C:\Phase1Results\连续 验收')){throw 'Archive previous continuous evidence before starting another run'}
@@ -265,8 +265,8 @@ const title = "连续验收";
   Check ($null-ne(ByName 'Mermaid 图表内容')) 'Live graph save keeps editing active'
   InvokeName '预览';Until {(Get-PreviewInk (ByName 'Mermaid 图表预览'))-gt 100} 'Graph preview is blank'
   InvokeName '排版设置';Choose '界面与正文字体' 2 '霞鹜文楷';ChooseCode 'Fira Code + 霞鹜文楷';InvokeName '关闭排版设置'
-  foreach($cycle in 1..3){
-    $button=@('切换主题,当前为深色','切换主题,当前为浅色','切换主题,当前为跟随系统')|ForEach-Object {ByName $_}|Where-Object {$null-ne $_}|Select-Object -First 1
+  foreach($cycle in 1..2){
+    $button=@('切换主题,当前为深色','切换主题,当前为浅色')|ForEach-Object {ByName $_}|Where-Object {$null-ne $_}|Select-Object -First 1
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke();Start-Sleep -Seconds 2
     Until {(Get-PreviewInk (ByName 'Mermaid 图表预览'))-gt 100} 'Theme made graph blank'
   }
