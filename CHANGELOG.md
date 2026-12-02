@@ -2,6 +2,7 @@
 
 ## v0.2.6（候选，未发布）
 
+- 依赖：开发依赖中的 `cross-spawn` 升至 7.1.2、`minimatch` 升至 11.0.10（`@isaacs/nonrecursive-glob-match` 随之升至 1.1.0）、`ws` 升至 8.23.1，消除 3 条 npm 审计漏洞（GHSA-ghv9-86vm-4v8m、GHSA-cf2h-pxjq-68xw / GHSA-c859-jr93-m5j4 / GHSA-hqmv-qgp3-jx75、GHSA-37g9-w4hg-h9qr）；三者均为仅开发阶段使用的传递依赖，不影响生产构建产物。
 - 优化启动速度与界面动效：首次启动欢迎页不再同步加载富文本编辑器插件、KaTeX 样式、导出模块与未使用的中文等宽回退字体，窗口位置与首屏字体改为并行准备；各标签的源码输入框推迟到首次进入源码模式时才挂载，并继续保留草稿与撤销历史。欢迎页写作场景的指针弹簧改用与刷新率无关的闭式解，直接更新图层位移而非每帧重算 CSS 变量；精简欢迎页入场动画并移除浮层与弹窗遮罩的背景模糊，减少合成开销。
 - 依赖：Tauri 升至 2.12.7（tauri-utils 2.10.4、wry 0.57.3、tao 0.37.3），对话框插件升至 2.8.4，前端的 `@tauri-apps/api`、`@tauri-apps/plugin-dialog` 同步到 2.12.5、2.8.4；`@tauri-apps/cli` 保持 2.11.4，与安装器模板所依据的版本一致。urlpattern 随之升至 0.6.0，五个已停止维护的 unic 包从依赖图中移除；应用源码没有改动。上游从这一版起不再支持 Windows 7，本应用的发布范围仍是 Windows 10/11。失败证据、检查结果和仍卡在上游的公告见 [Tauri 2.12 依赖升级记录](docs/history/dependency-upgrade-2026-11-24.md)。
 - 依赖：url 升至 2.5.9、cookie 升至 0.18.3（form_urlencoded 随之升至 1.2.3），分别是 RUSTSEC-2026-0592（嵌套 `blob:` 地址调用 `Url::origin()` 时栈溢出，2026-11-20 公布）和 RUSTSEC-2026-0594（进程 fork 后私有 Cookie 的随机数重复，2026-11-23 公布）的修复版本。两个包都在当前 Windows 构建的依赖图中；在本应用和直接依赖 url 的包里没有检索到对 `Url::origin()` 的调用，cookie 的公告注明 Windows 应用不受影响。
