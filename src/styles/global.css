@@ -41,12 +41,8 @@
   --motion-exit: 140ms;
   --motion-enter: 180ms;
   --motion-layout: 200ms;
-  --motion-theme: 100ms;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
-  --theme-transition:
-    background-color var(--motion-theme) var(--ease-out), color var(--motion-theme) var(--ease-out),
-    border-color var(--motion-theme) var(--ease-out);
 }
 
 html[data-theme='light'] {
@@ -467,7 +463,10 @@ summary {
   border-bottom: none;
   cursor: pointer;
   max-width: 220px;
-  transition: var(--theme-transition);
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out);
 }
 
 .tab:hover:not(.active) {
@@ -581,9 +580,6 @@ summary {
   border-right: 1px solid var(--border);
   min-height: 0;
   overflow: hidden;
-  transition:
-    background-color var(--motion-theme) var(--ease-out),
-    border-color var(--motion-theme) var(--ease-out);
 }
 
 .outline.collapsed {
@@ -850,7 +846,10 @@ summary {
 /* Feedback for the pointer only. An idle button takes a new theme with the rest of the
    document instead of running its own color animation in every code block. */
 .md-code-copy:is(:hover, :active, :focus-visible) {
-  transition: var(--theme-transition);
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out);
 }
 .md-code-copy:hover {
   background: var(--bg-hover);
@@ -1059,8 +1058,8 @@ summary {
   flex-shrink: 0;
   white-space: nowrap;
   transition:
-    background-color var(--motion-theme) var(--ease-out),
-    color var(--motion-theme) var(--ease-out);
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
 }
 .statusbar-theme:hover {
   background: var(--bg-hover);
@@ -1156,9 +1155,7 @@ summary {
   color: var(--text);
   font: inherit;
   font-size: var(--ui-label-size);
-  transition:
-    var(--theme-transition),
-    border-color var(--motion-fast) var(--ease-out);
+  transition: border-color var(--motion-fast) var(--ease-out);
 }
 .typography-preview-body {
   grid-column: 2;
@@ -1744,26 +1741,6 @@ body.dragging::after {
   visibility: hidden;
   pointer-events: none;
 }
-.md-mermaid-preview-leaving {
-  position: absolute;
-  inset: 12px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  pointer-events: none;
-  opacity: 1;
-  transition: opacity var(--motion-theme) var(--ease-out);
-}
-.md-mermaid-preview-leaving img {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  border: 0;
-  flex-shrink: 1;
-}
-.md-mermaid-preview-leaving.md-mermaid-preview-leaving-active {
-  opacity: 0;
-}
 .md-mermaid-node.loading .md-mermaid-holder:empty::before {
   content: '正在生成图表…';
   color: var(--text-muted);
@@ -1963,70 +1940,13 @@ body.dragging::after {
    全局动效收尾
    ============================================================ */
 
-/* Keep theme feedback brief on the app chrome. Document descendants take their
-   new colors together without hundreds of independent paint animations. */
-:where(
-  .app,
-  .toolbar,
-  .toolbar-brand,
-  .toolbar-brand-mark,
-  .toolbar-sep,
-  .tabbar,
-  .statusbar,
-  .editor-area,
-  .modal,
-  .recent-menu,
-  .recent-menu-header,
-  .recent-menu-empty,
-  .searchbar,
-  .source-editor,
-  .source-editor-head,
-  .source-editor-title,
-  .source-editor-title svg,
-  .source-editor-close,
-  .outline-header,
-  .outline-title,
-  .outline-empty,
-  .status-save,
-  .recovery-status-error,
-  .recovery-entry,
-  .recovery-entry p,
-  .modal h3,
-  .modal p,
-  .search-case,
-  .search-count,
-  .search-btn,
-  .md-search-hl,
-  .typography-head,
-  .typography-head h3,
-  .typography-label,
-  .typography-preview-body,
-  .typography-preview-body p,
-  .font-option-name,
-  .font-option-sample,
-  .typography-footer,
-  .shortcut-table-wrap,
-  .shortcut-table th,
-  .shortcut-table td,
-  .shortcut-kbd,
-  .shortcut-kbd-remove,
-  .shortcut-recording-hint,
-  .shortcut-hint,
-  .shortcut-conflict,
-  .shortcut-duplicate-warning,
-  .shortcut-ignored,
-  .media-viewer-header,
-  .media-viewer-actions button,
-  .media-viewer footer,
-  .md-image-error,
-  .md-media-controls,
-  .md-media-controls button,
-  .md-mermaid-holder
-) {
-  transition: var(--theme-transition);
-}
-.search-input::placeholder {
-  transition: color var(--motion-theme) var(--ease-out);
+/* Switch the entire window atomically in one frame when theme or appearance
+   changes, so hover-animated controls never lag behind document blocks. */
+html[data-theme-switching],
+html[data-theme-switching] *,
+html[data-theme-switching] *::before,
+html[data-theme-switching] *::after {
+  transition: none !important;
 }
 
 /* Presence never postpones the state change or remounts an editor. */
@@ -2041,9 +1961,7 @@ body.dragging::after {
 }
 .presence > * {
   opacity: 1;
-  transition:
-    var(--theme-transition),
-    opacity var(--presence-duration) var(--presence-ease);
+  transition: opacity var(--presence-duration) var(--presence-ease);
 }
 .presence[data-exiting] > * {
   opacity: 0;
@@ -2052,7 +1970,6 @@ body.dragging::after {
 .presence > :is(.typography-panel, .searchbar, .recent-menu, .toolbar-dropdown-menu) {
   transform: translateY(0);
   transition:
-    var(--theme-transition),
     opacity var(--presence-duration) var(--presence-ease),
     transform var(--presence-duration) var(--presence-ease);
 }
@@ -2078,7 +1995,6 @@ body.dragging::after {
 .presence > .media-viewer {
   opacity: 0;
   transition:
-    var(--theme-transition),
     opacity var(--presence-duration) var(--presence-ease),
     display var(--presence-duration) allow-discrete,
     overlay var(--presence-duration) allow-discrete;
@@ -2511,7 +2427,6 @@ body.dragging::after {
     transform: translateX(0);
     visibility: visible;
     transition:
-      var(--theme-transition),
       transform var(--motion-layout) var(--ease-out),
       visibility 0s;
   }
@@ -2533,7 +2448,6 @@ body.dragging::after {
     transform: translateX(-100%);
     visibility: hidden;
     transition:
-      var(--theme-transition),
       transform var(--motion-exit) var(--ease-in),
       visibility 0s linear var(--motion-exit);
   }

@@ -116,7 +116,6 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  let restoreMermaid = () => {};
   root.render(<App />);
   try {
     await until(() => document.querySelector('button[title="新建文档 (Ctrl+N)"]'));
@@ -256,7 +255,7 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
           })
           .join(' ');
       const still = chrome();
-      let onChrome = 0;
+      let maxTransitions = 0;
       for (const [label, theme] of [
         ['浅色', 'dark'],
         ['深色', 'light'],
@@ -268,16 +267,14 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
             !document.querySelector(`button[aria-label="切换主题,当前为${label}"]`),
         );
         await new Promise(requestAnimationFrame);
-        const running = document.getAnimations();
-        const inDocument = running.filter((animation) => {
-          const target = (animation.effect as KeyframeEffect | null)?.target;
-          return target instanceof Element && editor.contains(target);
-        });
+        const running = document
+          .getAnimations()
+          .filter((animation) => animation instanceof CSSTransition);
+        maxTransitions = Math.max(maxTransitions, running.length);
         check(
-          inDocument.length === 0,
-          `Theme queued ${inDocument.length} animations inside the document (list markers, code controls)`,
+          running.length === 0,
+          `Theme switch queued ${running.length} staggered CSS transitions`,
         );
-        onChrome = Math.max(onChrome, running.length);
         check(
           chrome() === still,
           `Theme mode after "${label}" moved the status bar: ${still} => ${chrome()}`,
@@ -302,7 +299,7 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
           tokenColor('--brand-tile'),
         'Brand tile does not follow its theme token',
       );
-      return `${testCase}: 300 list items and 12 code blocks start no theme animation (${onChrome} on the app chrome); status bar stays put through both modes; brand mark needs no filter`;
+      return `${testCase}: whole-window switch starts ${maxTransitions} CSS transitions across 300 list items, 12 code blocks and app chrome; status bar stays put; brand mark needs no filter`;
     }
     if (
       [
@@ -332,16 +329,6 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
       const initialDiagramSrc =
         holder.querySelector<HTMLImageElement>('.md-mermaid-preview img')?.src;
       const before = source?.value;
-      const { default: mermaid } = await import('mermaid');
-      const renderDiagram = mermaid.render;
-      let diagramRenders = 0;
-      mermaid.render = (...args: Parameters<typeof renderDiagram>) => {
-        diagramRenders++;
-        return renderDiagram(...args);
-      };
-      restoreMermaid = () => {
-        mermaid.render = renderDiagram;
-      };
       click('button[aria-label="切换主题,当前为浅色"]');
       await until(() => document.querySelector('button[aria-label="切换主题,当前为深色"]'));
       if (testCase === 'theme-rapid-toggle') {
@@ -364,29 +351,18 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
           'Reduced-motion CSS still animates theme colors',
         );
       } else {
-        const surface = document.querySelector('.editor-area')!;
-        const fade = surface
+        const themeTransitions = document
           .getAnimations()
-          .find(
-            (animation) =>
-              animation instanceof CSSTransition &&
-              animation.transitionProperty === 'background-color',
-          );
+          .filter((animation) => animation instanceof CSSTransition);
         check(
-          fade?.effect?.getTiming().duration === 100 && fade.playState === 'running',
-          'Expected a live 100ms surface color transition',
-        );
-        check(
-          getComputedStyle(surface).transitionTimingFunction.includes(
-            'cubic-bezier(0.22, 1, 0.36, 1)',
-          ),
-          'Theme easing differs from the shared motion curve',
+          themeTransitions.length === 0,
+          `Whole-window theme switch queued ${themeTransitions.length} staggered transitions`,
         );
         if (testCase === 'theme-pointer-through') {
           const box = source!.getBoundingClientRect();
           check(
             document.elementFromPoint(box.left + 20, box.top + 20) === source,
-            'Live source editor is not hit-testable during theme feedback',
+            'Live source editor is not hit-testable during theme switch',
           );
           source!.focus();
           Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
@@ -398,60 +374,44 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
           await new Promise(requestAnimationFrame);
           check(
             document.querySelector('.typography-panel'),
-            'Theme transition swallowed the next control activation',
+            'Theme switch swallowed the next control activation',
           );
           check(
             source!.value.endsWith('Theme input remains live.'),
-            'Theme feedback swallowed source editing',
+            'Theme switch swallowed source editing',
           );
           clickHit('button[aria-label="关闭排版设置"]');
           await settleAnimations();
           clickHit('button[aria-label="切换主题,当前为深色"]');
           await until(() => document.documentElement.dataset.theme === 'light');
-          check(
-            surface
-              .getAnimations()
-              .some(
-                (animation) =>
-                  animation instanceof CSSTransition && animation.playState === 'running',
-              ),
-            'Search regression missed the in-progress return transition',
-          );
           clickHit('button[aria-label="搜索当前文档"]');
           await new Promise(requestAnimationFrame);
           check(
             document.querySelector('.search-input'),
-            'Search could not open during the theme transition',
+            'Search could not open after the theme switch',
           );
           clickHit('button[aria-label="关闭搜索"]');
           await settleAnimations();
-          return `${testCase}: live hit tests, typography, search and source input passed during the transition`;
+          return `${testCase}: live hit tests, typography, search and source input passed across theme switches`;
         }
         check(
           holder.querySelector('.md-mermaid-preview img')?.getBoundingClientRect().height,
           'Theme refresh lost the old diagram while its replacement was loading',
         );
-        if (source) {
-          const animations = document.querySelector('.source-editor-head')!.getAnimations();
+        for (const [selector, bgToken] of [
+          ['.app', '--bg'],
+          ['.toolbar', '--bg-elevated'],
+          ['.editor-area', '--editor-bg'],
+          ['.statusbar', '--bg-elevated'],
+          [source ? '.source-editor-head' : '.md-mermaid-holder', '--bg-elevated'],
+        ]) {
+          const element = document.querySelector(selector)!;
           check(
-            animations.some(
-              (animation) =>
-                animation instanceof CSSTransition &&
-                animation.effect?.getTiming().duration === 100,
-            ),
-            'Source controls did not follow the fast surface feedback',
+            getComputedStyle(element).backgroundColor === tokenColor(bgToken),
+            `Surface did not switch atomically in the same frame: ${selector}`,
           );
-        } else {
-          check(
-            holder
-              .getAnimations()
-              .some(
-                (animation) =>
-                  animation instanceof CSSTransition &&
-                  animation.effect?.getTiming().duration === 100,
-              ),
-            'Diagram surface did not follow the fast surface feedback',
-          );
+        }
+        if (!source) {
           for (const [selector, colorToken] of [
             ['.ProseMirror', '--text'],
             ['.ProseMirror h1', '--text-strong'],
@@ -469,8 +429,6 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
             );
           }
         }
-        await fade.finished;
-        check(diagramRenders === 0, 'Diagram layout started while the surfaces were still fading');
         await until(ready);
         check(
           holder.querySelector<HTMLImageElement>('.md-mermaid-preview img')?.src !==
@@ -574,7 +532,6 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
     );
     return `${testCase}: real App light/dark toggle reuses cached decoded diagram at 120% zoom`;
   } finally {
-    restoreMermaid();
     root.unmount();
     host.remove();
     window.matchMedia = nativeMatchMedia;

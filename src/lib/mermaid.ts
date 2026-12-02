@@ -8,7 +8,6 @@ import { NodeSelection } from '@milkdown/prose/state';
 import type { MediaPreview } from './media';
 import { renderDiagramMedia } from './diagramRender';
 import { normalizeBodyFont, type BodyFont } from './editorFont';
-import { THEME_FADE_MS, afterThemeFade } from './themeFade';
 import { registerMermaidRenderer } from './mermaidTheme';
 
 export { refreshMermaidTheme } from './mermaidTheme';
@@ -154,8 +153,6 @@ const mermaidView =
     let warmController: AbortController | undefined;
     let warmIdentity: string | undefined;
     let warmTimer: ReturnType<typeof setTimeout> | undefined;
-    let leaveTimer: ReturnType<typeof setTimeout> | undefined;
-    let leaveOverlay: HTMLDivElement | undefined;
     let media: MediaPreview | undefined;
     let layout: { identity: string; width: number; height: number } | undefined;
     let previewIdentity: string | undefined;
@@ -190,13 +187,6 @@ const mermaidView =
       return theme === 'dark' ? 'dark' : 'light';
     }
 
-    function clearLeaveOverlay(): void {
-      clearTimeout(leaveTimer);
-      leaveTimer = undefined;
-      leaveOverlay?.remove();
-      leaveOverlay = undefined;
-    }
-
     function cancelWarm(): void {
       clearTimeout(warmTimer);
       warmTimer = undefined;
@@ -221,40 +211,9 @@ const mermaidView =
       return { preview, image };
     }
 
-    function showPreview(
-      nextPreview: HTMLDivElement,
-      nextMedia: MediaPreview,
-      crossFade: boolean,
-    ): void {
-      const reducedMotion =
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const canCrossFade =
-        crossFade &&
-        !reducedMotion &&
-        displayedPreview !== undefined &&
-        displayedPreview !== nextPreview &&
-        holder.contains(displayedPreview) &&
-        holder.scrollLeft === 0 &&
-        holder.scrollWidth <= holder.clientWidth;
-
-      clearLeaveOverlay();
+    function showPreview(nextPreview: HTMLDivElement, nextMedia: MediaPreview): void {
       holder.className = 'md-mermaid-holder';
-      if (canCrossFade && displayedPreview) {
-        const overlay = displayedPreview.cloneNode(true) as HTMLDivElement;
-        overlay.className = 'md-mermaid-preview-leaving';
-        overlay.setAttribute('aria-hidden', 'true');
-        holder.replaceChildren(nextPreview, overlay);
-        leaveOverlay = overlay;
-        // Start the opacity fade in the same frame as the surface theme transition.
-        void overlay.offsetWidth;
-        overlay.classList.add('md-mermaid-preview-leaving-active');
-        const finishLeave = () => {
-          if (leaveOverlay === overlay) clearLeaveOverlay();
-        };
-        overlay.addEventListener('transitionend', finishLeave, { once: true });
-        leaveTimer = setTimeout(finishLeave, THEME_FADE_MS + 60);
-      } else if (holder.firstElementChild !== nextPreview || holder.childElementCount !== 1) {
+      if (holder.firstElementChild !== nextPreview || holder.childElementCount !== 1) {
         holder.replaceChildren(nextPreview);
       }
       displayedPreview = nextPreview;
@@ -279,15 +238,6 @@ const mermaidView =
         warmTimer = undefined;
         void (async () => {
           try {
-            if (
-              isDestroyed ||
-              isEditing ||
-              controller.signal.aborted ||
-              previewIdentity !== identity ||
-              previews.has(alternate)
-            )
-              return;
-            await afterThemeFade();
             if (
               isDestroyed ||
               isEditing ||
@@ -341,7 +291,7 @@ const mermaidView =
             }
           }
         })();
-      }, 180);
+      }, 80);
     }
 
     /** 异步渲染图表 */
@@ -364,10 +314,8 @@ const mermaidView =
       const cached = previewIdentity === identity ? previews.get(theme) : undefined;
       if (cached) {
         // Editing only detaches the decoded preview. An unchanged blur or a
-        // return to this theme restores it synchronously without flashing controls.
-        const shouldCrossFade =
-          displayedPreview !== undefined && displayedPreview !== cached.preview;
-        showPreview(cached.preview, cached.media, shouldCrossFade);
+        // return to this theme restores it synchronously in the same paint frame.
+        showPreview(cached.preview, cached.media);
         scheduleWarmAlternate(code, identity, font, alternate);
         return;
       }
@@ -379,16 +327,11 @@ const mermaidView =
       let preview: HTMLDivElement | undefined;
 
       try {
-        clearLeaveOverlay();
         holder.className = 'md-mermaid-holder';
         if (displayedPreview) {
           if (holder.firstElementChild !== displayedPreview || holder.childElementCount !== 1)
             holder.replaceChildren(displayedPreview);
         } else holder.replaceChildren();
-        // Mermaid lays out synchronously for a long time. After a theme change the surfaces
-        // finish their color fade first; the current diagram stays in place meanwhile.
-        await afterThemeFade();
-        if (isDestroyed || token !== renderToken) return;
         const nextMedia = await renderDiagramMedia(code, theme, font, {
           signal: controller.signal,
           reuse: true,
@@ -437,12 +380,11 @@ const mermaidView =
           previewIdentity = identity;
         }
         previews.set(theme, { preview, media: nextMedia });
-        showPreview(preview, nextMedia, sameDiagram);
+        showPreview(preview, nextMedia);
         scheduleWarmAlternate(code, identity, font, alternate);
       } catch (err) {
         preview?.remove();
         if (isDestroyed || token !== renderToken) return;
-        clearLeaveOverlay();
         cancelWarm();
         media = undefined;
         displayedPreview = undefined;
@@ -463,7 +405,6 @@ const mermaidView =
       pendingRender?.abort();
       finishPendingLoad?.();
       cancelWarm();
-      clearLeaveOverlay();
       dom.classList.remove('loading');
       holder.className = 'md-mermaid-holder md-mermaid-editing';
       const ta = document.createElement('textarea');
@@ -556,7 +497,6 @@ const mermaidView =
         pendingRender?.abort();
         finishPendingLoad?.();
         cancelWarm();
-        clearLeaveOverlay();
         previews.clear();
         displayedPreview = undefined;
         unregisterRenderer();
