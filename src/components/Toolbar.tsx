@@ -35,6 +35,8 @@ interface ToolbarProps {
   onNewExample: () => void;
   onSave: () => void;
   onSaveAs: () => void;
+  onOpenFolder?: () => void;
+  onCopyRichText?: () => void;
   onInsertImage: () => void;
   pickingImage: boolean;
   onExportHTML: () => void;
@@ -63,6 +65,8 @@ export const Toolbar = memo(function Toolbar(props: ToolbarProps) {
     onNewExample,
     onSave,
     onSaveAs,
+    onOpenFolder,
+    onCopyRichText,
     onInsertImage,
     pickingImage,
     onExportHTML,
@@ -99,7 +103,7 @@ export const Toolbar = memo(function Toolbar(props: ToolbarProps) {
     );
     first?.focus();
 
-    const handleClick = (e: MouseEvent) => {
+    const handleOutsidePointer = (e: Event) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
@@ -124,10 +128,12 @@ export const Toolbar = memo(function Toolbar(props: ToolbarProps) {
         e.key === 'ArrowDown' ? (idx + 1) % items.length : (idx - 1 + items.length) % items.length;
       items[next]?.focus();
     };
-    document.addEventListener('mousedown', handleClick);
+    document.addEventListener('pointerdown', handleOutsidePointer, true);
+    document.addEventListener('mousedown', handleOutsidePointer, true);
     document.addEventListener('keydown', handleKey);
     return () => {
-      document.removeEventListener('mousedown', handleClick);
+      document.removeEventListener('pointerdown', handleOutsidePointer, true);
+      document.removeEventListener('mousedown', handleOutsidePointer, true);
       document.removeEventListener('keydown', handleKey);
     };
   }, [menuOpen]);
@@ -219,7 +225,21 @@ export const Toolbar = memo(function Toolbar(props: ToolbarProps) {
               <button role="menuitem" onClick={onSaveAs} disabled={!hasActiveTab || saving}>
                 另存为
               </button>
+              {onOpenFolder && (
+                <button role="menuitem" onClick={onOpenFolder}>
+                  打开文件夹…
+                </button>
+              )}
               <div className="toolbar-menu-separator" role="separator" />
+              {onCopyRichText && (
+                <button
+                  role="menuitem"
+                  onClick={onCopyRichText}
+                  disabled={!hasActiveTab || exporting}
+                >
+                  复制为富文本
+                </button>
+              )}
               <button role="menuitem" onClick={onExportHTML} disabled={!hasActiveTab || exporting}>
                 导出为 HTML
               </button>

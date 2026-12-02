@@ -16,6 +16,8 @@ import { imageDropCases, runImageDropRegression, type ImageDropCase } from './im
 import { polishCases, runPolishRegression, type PolishCase } from './polish';
 import { performanceCases, runPerformanceRegression, type PerformanceCase } from './performance';
 import { studioCases, runStudioRegression, type StudioCase } from './studio';
+import { writingCases, runWritingRegression, type WritingCase } from './writingOverlays';
+import { workspaceCases, runWorkspaceRegression, type WorkspaceCase } from './workspaceWorkflow';
 import 'katex/dist/katex.min.css';
 
 const testCase = new URLSearchParams(location.search).get('case') ?? 'editor-sync';
@@ -29,6 +31,10 @@ try {
     result.textContent = JSON.stringify(await runEditorSyncRegression());
   } else if (studioCases.includes(testCase as StudioCase)) {
     result.textContent = await runStudioRegression(testCase as StudioCase);
+  } else if (writingCases.includes(testCase as WritingCase)) {
+    result.textContent = await runWritingRegression(testCase as WritingCase);
+  } else if (workspaceCases.includes(testCase as WorkspaceCase)) {
+    result.textContent = await runWorkspaceRegression(testCase as WorkspaceCase);
   } else if (performanceCases.includes(testCase as PerformanceCase)) {
     result.textContent = await runPerformanceRegression(testCase as PerformanceCase);
   } else if (polishCases.includes(testCase as PolishCase)) {

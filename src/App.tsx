@@ -2,7 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { CloseConfirmModal } from './components/CloseConfirmModal';
 import { Welcome } from './components/Welcome';
 import { MediaViewer } from './components/MediaViewer';
-import { OutlinePanel } from './components/OutlinePanel';
+import { OutlinePanel, type SidebarTab } from './components/OutlinePanel';
+import { QuickOpenModal } from './components/QuickOpenModal';
 import { RecentMenu } from './components/RecentMenu';
 import { RecoveryModal } from './components/RecoveryModal';
 import { SearchBar } from './components/SearchBar';
@@ -20,6 +21,7 @@ import { useDocumentExport } from './hooks/useDocumentExport';
 import { useDocumentFiles } from './hooks/useDocumentFiles';
 import { useDocumentSave } from './hooks/useDocumentSave';
 import { useWorkspace } from './hooks/useWorkspace';
+import { useWorkspaceFolder } from './hooks/useWorkspaceFolder';
 import { useEditorView } from './hooks/useEditorView';
 import { useSourceOutline } from './hooks/useSourceOutline';
 import { useTypography } from './hooks/useTypography';
@@ -37,6 +39,7 @@ import { errorMessage } from './lib/errors';
 import { readOutlineWidth, writeOutlineWidth } from './lib/outlineWidth';
 import { pathKey } from './lib/paths';
 import { externalLinkUrl, openExternalLink, resolveDocumentLink } from './lib/documentLinks';
+import { revealInExplorer } from './lib/workspaceFs';
 import { Presence } from './lib/presence';
 import {
   createShortcutIndex,
@@ -110,7 +113,11 @@ export default function App() {
     selectTab,
     registerSource,
     resolveContent,
+    reorderTab,
   } = workspace;
+  const workspaceFolder = useWorkspaceFolder();
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('outline');
+  const [quickOpen, setQuickOpen] = useState(false);
   const [mediaPreview, setMediaPreview] = useState<MediaPreview | null>(null);
   useEffect(() => {
     setMediaPreview(null);
@@ -204,15 +211,28 @@ export default function App() {
     },
     [changeSessionRestore],
   );
-  const { exporting, handleExportHTML, handleExportPDF } = useDocumentExport(
+  const { exporting, handleExportHTML, handleExportPDF, handleCopyRichText } = useDocumentExport(
     workspace,
     recovery,
     bodyFont,
     codeFont,
   );
   const onClosing = useCallback(() => setMediaPreview(null), []);
-  const { pendingCloseTab, closeBusy, closeTabRequest, confirmClose, handleWindowClose } =
-    useDocumentClose(workspace, recovery, doSave, persistWindowState, onClosing, sessionController);
+  const {
+    pendingCloseTab,
+    closeBusy,
+    closeTabRequest,
+    closeTabsRequest,
+    confirmClose,
+    handleWindowClose,
+  } = useDocumentClose(
+    workspace,
+    recovery,
+    doSave,
+    persistWindowState,
+    onClosing,
+    sessionController,
+  );
   const {
     refreshRecovery,
     handleRestore,
@@ -262,6 +282,9 @@ export default function App() {
           return;
         case 'open':
           void handleOpen();
+          return;
+        case 'quickOpen':
+          setQuickOpen((v) => !v);
           return;
         case 'save':
           void handleSave();
@@ -324,7 +347,7 @@ export default function App() {
       // 输入法组字中(e.key === 'Process' 覆盖部分中文输入法)不响应
       if (isComposingEvent(e) || e.getModifierState('AltGraph')) return;
       // 有模态框/确认对话框打开时不响应
-      if (shortcutsOpen || pendingCloseTab || recoveryOpen || mediaPreview) return;
+      if (shortcutsOpen || pendingCloseTab || recoveryOpen || mediaPreview || quickOpen) return;
 
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
@@ -354,6 +377,7 @@ export default function App() {
     pendingCloseTab,
     recoveryOpen,
     mediaPreview,
+    quickOpen,
     undoActiveView,
     redoActiveView,
     runShortcut,
@@ -379,6 +403,27 @@ export default function App() {
             : 'saved';
   const view = startupView(startupResolved && (tabs.length > 0 || recentFilesReady), tabs.length);
 
+  const handleInsertImage = useCallback(() => {
+    setImageDropResult(null);
+    void pickImages()
+      .then((result) => {
+        if (result) setImageDropResult(result);
+      })
+      .catch((error) => showMessage(`无法插入本地图片：${errorMessage(error)}`, 'error'));
+  }, [pickImages]);
+
+  const handleOpenFolder = useCallback(() => {
+    void workspaceFolder
+      .openFolder()
+      .then((opened) => {
+        if (opened) {
+          setSidebarTab('files');
+          changeOutlineOpen(true);
+        }
+      })
+      .catch((error) => showMessage(`无法打开文件夹：${errorMessage(error)}`, 'error'));
+  }, [changeOutlineOpen, workspaceFolder]);
+
   return (
     <div className="app" data-body-font={bodyFont} data-starting={!windowReady}>
       <SettingsNotice error={settingsError} onRetry={retrySettings} />
@@ -395,14 +440,9 @@ export default function App() {
         onNewExample={() => createDocument('basic')}
         onSave={() => void handleSave()}
         onSaveAs={() => void handleSaveAs()}
-        onInsertImage={() => {
-          setImageDropResult(null);
-          void pickImages()
-            .then((result) => {
-              if (result) setImageDropResult(result);
-            })
-            .catch((error) => showMessage(`无法插入本地图片：${errorMessage(error)}`, 'error'));
-        }}
+        onOpenFolder={handleOpenFolder}
+        onCopyRichText={() => void handleCopyRichText()}
+        onInsertImage={handleInsertImage}
         pickingImage={pickingImage || imageDropProgress !== null}
         onExportHTML={() => void handleExportHTML()}
         onExportPDF={() => void handleExportPDF()}
@@ -428,6 +468,22 @@ export default function App() {
         activeId={activeId}
         onSelect={selectTab}
         onClose={closeTabRequest}
+        onCloseOthers={(id) => closeTabsRequest(tabs.filter((t) => t.id !== id).map((t) => t.id))}
+        onCloseRight={(id) => {
+          const index = tabs.findIndex((t) => t.id === id);
+          if (index >= 0) closeTabsRequest(tabs.slice(index + 1).map((t) => t.id));
+        }}
+        onCopyPath={(path) => {
+          void navigator.clipboard
+            .writeText(path)
+            .catch((error) => showMessage(`无法复制路径：${errorMessage(error)}`, 'error'));
+        }}
+        onRevealInExplorer={(path) => {
+          void revealInExplorer(path).catch((error) =>
+            showMessage(`无法在资源管理器中显示：${errorMessage(error)}`, 'error'),
+          );
+        }}
+        onReorder={reorderTab}
         onNew={() => createDocument('blank')}
         onWheelSwitch={cycleTab}
       />
@@ -457,6 +513,11 @@ export default function App() {
           items={activeTab ? outlineItems : []}
           status={outlineStatus}
           onJump={jumpToOutline}
+          activeTab={sidebarTab}
+          onTabChange={setSidebarTab}
+          workspaceFolder={workspaceFolder}
+          activeFilePath={activeTab?.path ?? null}
+          onOpenFile={(path) => void openFileFromPath(path)}
         />
 
         <main
@@ -489,6 +550,7 @@ export default function App() {
                   onActivity={handleEditorActivity}
                   onRegister={registerEditor}
                   onImagePaste={handleImagePaste}
+                  onInsertImage={handleInsertImage}
                   onMediaPreview={setMediaPreview}
                   onDocumentLink={handleDocumentLink}
                 />
@@ -564,6 +626,17 @@ export default function App() {
           onRestore={handleRestore}
           onRemove={handleRecoveryRemoved}
           onClose={() => setRecoveryOpen(false)}
+        />
+      </Presence>
+
+      <Presence present={quickOpen}>
+        <QuickOpenModal
+          tabs={tabs}
+          workspaceFiles={workspaceFolder.files}
+          recentFiles={recentFiles}
+          onSelectTab={selectTab}
+          onOpenPath={(path) => void openFileFromPath(path)}
+          onClose={() => setQuickOpen(false)}
         />
       </Presence>
 

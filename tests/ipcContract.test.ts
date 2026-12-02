@@ -41,6 +41,7 @@ describe('IPC allowlist and contract synchronization', () => {
       'image_stash.rs',
       'image_import.rs',
       'external_link.rs',
+      'workspace_fs.rs',
     ]
       .map((file) => read(`../src-tauri/src/${file}`))
       .join('\n');

@@ -77,6 +77,7 @@ export interface EditorCallbacks {
   captureImagePaste?: () => () => boolean;
   onMediaPreview?: (media: MediaPreview) => void;
   onDocumentLink?: (href: string) => void;
+  onSelectionChange?: () => void;
 }
 
 /** 构建 Milkdown 编辑器 */
@@ -297,6 +298,12 @@ export function createEditor(
                     previousImages = images;
                     previousUndoDepth = undoDepthNow;
                     previousRedoDepth = redoDepthNow;
+                  }
+                  if (
+                    !view.state.selection.eq(previous.selection) ||
+                    !view.state.doc.eq(previous.doc)
+                  ) {
+                    callbacks.onSelectionChange?.();
                   }
                   if (synchronization.getState(view.state)) return;
                   if (view.state.doc.eq(previous.doc)) return;

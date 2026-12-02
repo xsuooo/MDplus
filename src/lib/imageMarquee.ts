@@ -1,5 +1,8 @@
-import { Plugin, Selection } from '@milkdown/prose/state';
+import { Plugin, Selection, TextSelection } from '@milkdown/prose/state';
 import { ImageSelection } from './imageSelection';
+
+const MARQUEE_DRAG_THRESHOLD_PX = 10;
+const GLYPH_PROXIMITY_PX = 4;
 
 export const imageMarqueePlugin = new Plugin({
   view(view) {
@@ -19,11 +22,11 @@ export const imageMarqueePlugin = new Plugin({
         scroller.closest('[inert]') ||
         !(event.target instanceof Element) ||
         event.target.closest(
-          'a, button, input, textarea, select, .md-image-node, .md-code-block, .md-mermaid-node',
+          'a, button, input, textarea, select, td, th, .katex, .md-image-node, .md-code-block, .md-mermaid-node, .md-code-controls, .md-mermaid-controls, .md-media-controls',
         )
       )
         return;
-      // Preserve ordinary text dragging when the pointer starts on an actual glyph.
+      // Preserve ordinary text clicking/dragging when the pointer starts on or right beside a glyph.
       const caret = doc.caretRangeFromPoint?.(event.clientX, event.clientY);
       if (
         caret?.startContainer.nodeType === Node.TEXT_NODE &&
@@ -36,10 +39,10 @@ export const imageMarqueePlugin = new Plugin({
         if (
           [...caret.getClientRects()].some(
             (rect) =>
-              event.clientX >= rect.left &&
-              event.clientX <= rect.right &&
-              event.clientY >= rect.top &&
-              event.clientY <= rect.bottom,
+              event.clientX >= rect.left - GLYPH_PROXIMITY_PX &&
+              event.clientX <= rect.right + GLYPH_PROXIMITY_PX &&
+              event.clientY >= rect.top - GLYPH_PROXIMITY_PX &&
+              event.clientY <= rect.bottom + GLYPH_PROXIMITY_PX,
           )
         )
           return;
@@ -50,16 +53,8 @@ export const imageMarqueePlugin = new Plugin({
         event.clientY >= viewport.top + scroller.clientHeight
       )
         return;
-      stop?.();
-      swallowClick = false;
-      event.preventDefault();
-      event.stopPropagation();
       const original = view.state;
       const scale = viewport.height / scroller.clientHeight || 1;
-      const origin = {
-        x: event.clientX - viewport.left + scroller.scrollLeft * scale,
-        y: event.clientY - viewport.top + scroller.scrollTop * scale,
-      };
       const candidates: {
         pos: number;
         left: number;
@@ -80,6 +75,14 @@ export const imageMarqueePlugin = new Plugin({
           bottom: rect.bottom - viewport.top + scroller.scrollTop * scale,
         });
       });
+      stop?.();
+      swallowClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+      const origin = {
+        x: event.clientX - viewport.left + scroller.scrollLeft * scale,
+        y: event.clientY - viewport.top + scroller.scrollTop * scale,
+      };
       const added =
         event.ctrlKey || event.shiftKey
           ? candidates
@@ -96,9 +99,112 @@ export const imageMarqueePlugin = new Plugin({
       let point = { x: event.clientX, y: event.clientY };
       let frame = 0;
       let dragged = false;
+      let cachedTopPos: number | null = null;
+      let cachedBottomPos: number | null = null;
+      const clamp = (value: number, min: number, max: number) =>
+        Math.max(min, Math.min(max, value));
       const cursor = () => {
         const hit = view.posAtCoords({ left: event.clientX, top: event.clientY });
         return Selection.near(view.state.doc.resolve(hit?.pos ?? original.selection.head));
+      };
+      const measureRange = doc.createRange();
+      const collectIntersectingTextRects = (
+        visibleLeft: number,
+        visibleTop: number,
+        visibleRight: number,
+        visibleBottom: number,
+      ): { first: DOMRect | null; last: DOMRect | null } => {
+        let first: DOMRect | null = null;
+        let last: DOMRect | null = null;
+        for (const child of Array.from(view.dom.children)) {
+          const blockRect = child.getBoundingClientRect();
+          if (
+            !blockRect.width ||
+            !blockRect.height ||
+            blockRect.bottom <= visibleTop ||
+            blockRect.top >= visibleBottom ||
+            blockRect.right <= visibleLeft ||
+            blockRect.left >= visibleRight
+          ) {
+            continue;
+          }
+          const walker = doc.createTreeWalker(child, NodeFilter.SHOW_TEXT, {
+            acceptNode(node) {
+              if (!node.textContent?.trim()) return NodeFilter.FILTER_REJECT;
+              const parent = node.parentElement;
+              if (
+                parent?.closest(
+                  '.md-code-controls, .md-mermaid-controls, .md-media-controls, .katex-mathml',
+                )
+              ) {
+                return NodeFilter.FILTER_REJECT;
+              }
+              return NodeFilter.FILTER_ACCEPT;
+            },
+          });
+          let textNode = walker.nextNode();
+          while (textNode) {
+            measureRange.selectNodeContents(textNode);
+            for (const rect of measureRange.getClientRects()) {
+              if (
+                rect.width > 0 &&
+                rect.height > 0 &&
+                rect.left < visibleRight &&
+                rect.right > visibleLeft &&
+                rect.top < visibleBottom &&
+                rect.bottom > visibleTop
+              ) {
+                if (!first) first = rect;
+                last = rect;
+              }
+            }
+            textNode = walker.nextNode();
+          }
+        }
+        return { first, last };
+      };
+      const textRangeSelection = (
+        visibleLeft: number,
+        visibleTop: number,
+        visibleRight: number,
+        visibleBottom: number,
+        boxTopInViewport: number,
+        boxBottomInViewport: number,
+      ) => {
+        const { first, last } = collectIntersectingTextRects(
+          visibleLeft,
+          visibleTop,
+          visibleRight,
+          visibleBottom,
+        );
+        const resolveFromRect = (rect: DOMRect, targetX: number) => {
+          const inset = Math.min(0.5, rect.width / 4);
+          const left = clamp(targetX, rect.left + inset, rect.right - inset);
+          const top = (rect.top + rect.bottom) / 2;
+          return view.posAtCoords({ left, top })?.pos ?? null;
+        };
+
+        let fromPos: number | null;
+        if (boxTopInViewport >= viewport.top - 1) {
+          fromPos = first ? resolveFromRect(first, visibleLeft) : null;
+          cachedTopPos = fromPos;
+        } else {
+          fromPos = cachedTopPos ?? (first ? resolveFromRect(first, visibleLeft) : null);
+        }
+
+        let toPos: number | null;
+        if (boxBottomInViewport <= viewport.bottom + 1) {
+          toPos = last ? resolveFromRect(last, visibleRight) : null;
+          cachedBottomPos = toPos;
+        } else {
+          toPos = cachedBottomPos ?? (last ? resolveFromRect(last, visibleRight) : null);
+        }
+
+        if (fromPos === null || toPos === null || fromPos === toPos) return cursor();
+        return TextSelection.between(
+          view.state.doc.resolve(fromPos),
+          view.state.doc.resolve(toPos),
+        );
       };
       const extend = () => {
         frame = 0;
@@ -122,13 +228,17 @@ export const imageMarqueePlugin = new Plugin({
           bottom = Math.max(origin.y, y);
         const scrollX = scroller.scrollLeft * scale,
           scrollY = scroller.scrollTop * scale;
+        const boxTopInViewport = viewport.top + top - scrollY;
+        const boxBottomInViewport = viewport.top + bottom - scrollY;
         const visibleLeft = Math.max(viewport.left, viewport.left + left - scrollX);
-        const visibleTop = Math.max(viewport.top, viewport.top + top - scrollY);
+        const visibleTop = Math.max(viewport.top, boxTopInViewport);
+        const visibleRight = Math.min(viewport.right, viewport.left + right - scrollX);
+        const visibleBottom = Math.min(viewport.bottom, boxBottomInViewport);
         Object.assign(rectangle.style, {
           left: `${visibleLeft}px`,
           top: `${visibleTop}px`,
-          width: `${Math.max(0, Math.min(viewport.right, viewport.left + right - scrollX) - visibleLeft)}px`,
-          height: `${Math.max(0, Math.min(viewport.bottom, viewport.top + bottom - scrollY) - visibleTop)}px`,
+          width: `${Math.max(0, visibleRight - visibleLeft)}px`,
+          height: `${Math.max(0, visibleBottom - visibleTop)}px`,
         });
         const positions = candidates
           .filter(
@@ -139,7 +249,14 @@ export const imageMarqueePlugin = new Plugin({
         const selection =
           positions.length || added.length
             ? ImageSelection.create(original.doc, [...added, ...positions])
-            : cursor();
+            : textRangeSelection(
+                visibleLeft,
+                visibleTop,
+                visibleRight,
+                visibleBottom,
+                boxTopInViewport,
+                boxBottomInViewport,
+              );
         if (!selection.eq(view.state.selection))
           view.dispatch(view.state.tr.setSelection(selection));
         if (step) frame = requestAnimationFrame(extend);
@@ -151,10 +268,15 @@ export const imageMarqueePlugin = new Plugin({
           return;
         }
         point = { x: next.clientX, y: next.clientY };
-        if (!dragged && Math.hypot(point.x - event.clientX, point.y - event.clientY) < 4) return;
+        if (
+          !dragged &&
+          Math.hypot(point.x - event.clientX, point.y - event.clientY) < MARQUEE_DRAG_THRESHOLD_PX
+        )
+          return;
         if (!dragged) {
           dragged = true;
           doc.body.append(rectangle);
+          view.dom.focus({ preventScroll: true });
         }
         if (!frame) frame = requestAnimationFrame(extend);
       };

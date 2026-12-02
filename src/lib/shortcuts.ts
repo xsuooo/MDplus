@@ -1,6 +1,7 @@
 export type ShortcutAction =
   | 'new'
   | 'open'
+  | 'quickOpen'
   | 'save'
   | 'saveAs'
   | 'search'
@@ -21,6 +22,7 @@ export interface ShortcutDefinition {
 export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
   { id: 'new', label: '新建', group: '文件' },
   { id: 'open', label: '打开', group: '文件' },
+  { id: 'quickOpen', label: '快速切换 / 打开', group: '文件' },
   { id: 'save', label: '保存', group: '文件' },
   { id: 'saveAs', label: '另存为', group: '文件' },
   { id: 'exportHtml', label: '导出 HTML', group: '文件' },
@@ -43,6 +45,7 @@ export type ShortcutBindings = Record<ShortcutAction, string[]>;
 export const DEFAULT_SHORTCUTS: ShortcutBindings = {
   new: ['ctrl+n'],
   open: ['ctrl+o'],
+  quickOpen: ['ctrl+p'],
   save: ['ctrl+s'],
   saveAs: ['ctrl+shift+s'],
   search: ['ctrl+f'],

@@ -8,6 +8,11 @@ import { NodeSelection } from '@milkdown/prose/state';
 import type { MediaPreview } from './media';
 import { renderDiagramMedia } from './diagramRender';
 import { normalizeBodyFont, type BodyFont } from './editorFont';
+import {
+  normalizeCodeLanguage,
+  populateCodeLanguageSelect,
+  syncCodeLanguageSelect,
+} from './codeLanguages';
 import { registerMermaidRenderer } from './mermaidTheme';
 
 export { refreshMermaidTheme } from './mermaidTheme';
@@ -21,7 +26,7 @@ export { refreshMermaidTheme } from './mermaidTheme';
 const mermaidView =
   (onPreview?: (media: MediaPreview) => void): NodeViewConstructor =>
   (node: PMNode, view: EditorView, getPos: () => number | undefined) => {
-    const lang = String(node.attrs.language ?? '').toLowerCase();
+    const lang = normalizeCodeLanguage(node.attrs.language);
 
     /* ---------- 非 mermaid:普通代码块 ---------- */
     if (lang !== 'mermaid') {
@@ -30,9 +35,11 @@ const mermaidView =
       const controls = document.createElement('div');
       controls.className = 'md-code-controls';
       controls.contentEditable = 'false';
-      const label = document.createElement('span');
-      label.className = 'md-code-language';
-      label.textContent = lang || '文本';
+      const langSelect = document.createElement('select');
+      langSelect.className = 'md-code-language md-code-language-select';
+      langSelect.title = '切换代码块语言';
+      langSelect.setAttribute('aria-label', '代码块语言');
+      populateCodeLanguageSelect(langSelect, lang);
       const status = document.createElement('span');
       status.className = 'md-code-status';
       status.setAttribute('role', 'status');
@@ -44,7 +51,7 @@ const mermaidView =
       copy.textContent = '复制';
       copy.title = '复制代码块内容';
       copy.setAttribute('aria-label', '复制代码块内容');
-      controls.append(label, status, copy);
+      controls.append(langSelect, status, copy);
       const pre = document.createElement('pre');
       const code = document.createElement('code');
       if (lang) code.className = `language-${lang}`;
@@ -55,8 +62,25 @@ const mermaidView =
       let isDestroyed = false;
       let copying = false;
       let resetTimer: ReturnType<typeof setTimeout> | undefined;
-      // Keep pointer copying out of the document selection and undo history.
-      controls.onmousedown = (event) => event.preventDefault();
+      // Keep pointer copying out of the document selection and undo history,
+      // while allowing the language <select> dropdown to open normally.
+      controls.onmousedown = (event) => {
+        if (!(event.target instanceof HTMLSelectElement)) event.preventDefault();
+      };
+      langSelect.onchange = () => {
+        if (isDestroyed || view.isDestroyed) return;
+        const pos = getPos();
+        if (pos == null) return;
+        const nextLang = normalizeCodeLanguage(langSelect.value);
+        if (nextLang === normalizeCodeLanguage(currentNode.attrs.language)) return;
+        view.dispatch(
+          view.state.tr.setNodeMarkup(pos, undefined, {
+            ...currentNode.attrs,
+            language: nextLang,
+          }),
+        );
+        view.focus();
+      };
       copy.onclick = async () => {
         if (copying || isDestroyed) return;
         copying = true;
@@ -97,11 +121,11 @@ const mermaidView =
         dom,
         contentDOM: code,
         update(next: PMNode): boolean {
-          const nextLang = String(next.attrs.language ?? '').toLowerCase();
+          const nextLang = normalizeCodeLanguage(next.attrs.language);
           if (next.type !== node.type || nextLang === 'mermaid') return false;
           currentNode = next;
           code.className = nextLang ? `language-${nextLang}` : '';
-          label.textContent = nextLang || '文本';
+          syncCodeLanguageSelect(langSelect, nextLang);
           return true;
         },
         // View-owned attributes/chrome are not code edits; keep observing text and selection.
@@ -113,6 +137,7 @@ const mermaidView =
           isDestroyed = true;
           clearTimeout(resetTimer);
           copy.onclick = null;
+          langSelect.onchange = null;
         },
       };
     }

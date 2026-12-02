@@ -43,6 +43,8 @@
     "allow-delete-recovery-snapshot",
     "allow-load-settings",
     "allow-save-settings",
-    "allow-open-external-link"
+    "allow-open-external-link",
+    "allow-list-workspace-files",
+    "allow-reveal-in-explorer"
   ]
 }

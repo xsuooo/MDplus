@@ -331,3 +331,193 @@ export async function exportPDF(snapshot: ExportSnapshot): Promise<void> {
     frame.remove();
   }
 }
+
+const RICH_INLINE_STYLES: Record<string, string> = {
+  h1: 'font-size:1.75em;font-weight:600;line-height:1.35;margin:1.2em 0 0.55em;padding-bottom:0.3em;border-bottom:1px solid #dce4ea;color:#172333;',
+  h2: 'font-size:1.45em;font-weight:600;line-height:1.35;margin:1.1em 0 0.5em;color:#172333;',
+  h3: 'font-size:1.25em;font-weight:600;line-height:1.35;margin:1em 0 0.45em;color:#172333;',
+  h4: 'font-size:1.1em;font-weight:600;line-height:1.4;margin:0.9em 0 0.4em;color:#172333;',
+  h5: 'font-size:1em;font-weight:600;line-height:1.4;margin:0.8em 0 0.35em;color:#172333;',
+  h6: 'font-size:0.94em;font-weight:600;line-height:1.4;margin:0.8em 0 0.35em;color:#344054;',
+  p: 'margin:0 0 0.85em;line-height:1.75;color:#344054;',
+  blockquote:
+    'margin:1em 0;padding:0.5em 1em;border-left:3px solid #b5422c;background:#f6f5ee;color:#383b32;',
+  pre: 'margin:1em 0;padding:12px 16px;border-radius:6px;background:#eff0e8;color:#334155;font-family:Consolas,monospace;font-size:13px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;',
+  code: 'padding:0.15em 0.38em;border-radius:4px;background:#eff0e8;color:#334155;font-family:Consolas,monospace;font-size:0.9em;',
+  table: 'width:100%;border-collapse:collapse;margin:1em 0;font-size:14px;line-height:1.6;',
+  th: 'border:1px solid #c7d3dc;padding:8px 12px;background:#f2f3eb;color:#172333;font-weight:600;text-align:left;',
+  td: 'border:1px solid #c7d3dc;padding:8px 12px;color:#344054;text-align:left;',
+  ul: 'margin:0.75em 0;padding-left:1.6em;color:#344054;',
+  ol: 'margin:0.75em 0;padding-left:1.6em;color:#344054;',
+  li: 'margin:0.3em 0;line-height:1.7;',
+  a: 'color:#a63823;text-decoration:underline;',
+  hr: 'border:none;border-top:1px solid #c7d3dc;margin:1.5em 0;',
+  img: 'max-width:100%;height:auto;border-radius:4px;',
+};
+
+function directTaskCheckbox(item: HTMLElement): HTMLInputElement | null {
+  for (const input of item.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
+    if (input.closest('li') === item) return input;
+  }
+  return null;
+}
+
+function extractStructuredPlainText(node: Node, listDepth = 0): string {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return node.textContent ?? '';
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return '';
+  const el = node as HTMLElement;
+  const tag = el.tagName.toLowerCase();
+
+  if (tag === 'br') return '\n';
+  if (tag === 'hr') return '\n\n---\n\n';
+  if (tag === 'img') {
+    const alt = el.getAttribute('alt')?.trim();
+    return alt ? `[${alt}]` : '';
+  }
+  if (tag === 'pre') {
+    const code = (el.textContent ?? '').replace(/\r\n/g, '\n').replace(/\n+$/, '');
+    return code ? `\n\n${code}\n\n` : '';
+  }
+  if (tag === 'table') {
+    const rows: string[] = [];
+    for (const row of el.querySelectorAll('tr')) {
+      const cells = Array.from(row.children)
+        .filter((cell) => {
+          const cellTag = cell.tagName.toLowerCase();
+          return cellTag === 'th' || cellTag === 'td';
+        })
+        .map((cell) =>
+          Array.from(cell.childNodes)
+            .map((child) => extractStructuredPlainText(child, listDepth))
+            .join('')
+            .replace(/\s+/g, ' ')
+            .trim(),
+        );
+      if (cells.length) rows.push(cells.join('\t'));
+    }
+    return rows.length ? `\n\n${rows.join('\n')}\n\n` : '';
+  }
+  if (tag === 'ul' || tag === 'ol') {
+    const startAttr = Number.parseInt(el.getAttribute('start') ?? '1', 10);
+    const start = Number.isFinite(startAttr) ? startAttr : 1;
+    const indent = '  '.repeat(listDepth);
+    const items = Array.from(el.children)
+      .filter((child): child is HTMLElement => child.tagName.toLowerCase() === 'li')
+      .map((item, index) => {
+        const dataChecked = item.getAttribute('data-checked');
+        const checkbox = directTaskCheckbox(item);
+        const marker =
+          dataChecked === 'true' || dataChecked === 'false'
+            ? `- [${dataChecked === 'true' ? 'x' : ' '}] `
+            : checkbox
+              ? `- [${checkbox.checked || checkbox.hasAttribute('checked') ? 'x' : ' '}] `
+              : tag === 'ol'
+                ? `${start + index}. `
+                : '- ';
+        const parts: string[] = [];
+        for (const child of Array.from(item.childNodes)) {
+          if (child.nodeType === Node.ELEMENT_NODE) {
+            const childTag = (child as HTMLElement).tagName.toLowerCase();
+            if (childTag === 'ul' || childTag === 'ol') {
+              const nested = extractStructuredPlainText(child, listDepth + 1).replace(
+                /^\n+|\n+$/g,
+                '',
+              );
+              if (nested) parts.push(`\n${nested}`);
+              continue;
+            }
+          }
+          parts.push(extractStructuredPlainText(child, listDepth));
+        }
+        const raw = parts.join('').replace(/\n{2,}/g, '\n');
+        const [firstLine = '', ...restLines] = raw.replace(/^\n+|\n+$/g, '').split('\n');
+        const head = firstLine.trim();
+        if (!head && !restLines.length) return '';
+        const tail = restLines.length ? `\n${restLines.join('\n')}` : '';
+        return `${indent}${marker}${head}${tail}`;
+      })
+      .filter(Boolean);
+    return items.length ? `\n\n${items.join('\n')}\n\n` : '';
+  }
+
+  const inner = Array.from(el.childNodes)
+    .map((child) => extractStructuredPlainText(child, listDepth))
+    .join('');
+  if (
+    tag === 'h1' ||
+    tag === 'h2' ||
+    tag === 'h3' ||
+    tag === 'h4' ||
+    tag === 'h5' ||
+    tag === 'h6' ||
+    tag === 'p' ||
+    tag === 'blockquote' ||
+    tag === 'div' ||
+    tag === 'section' ||
+    tag === 'article'
+  ) {
+    const trimmed = inner.replace(/^\n+|\n+$/g, '');
+    return trimmed ? `\n\n${trimmed}\n\n` : '';
+  }
+  return inner;
+}
+
+/**
+ * Build clipboard-ready inline-styled HTML and plain text for pasting into Feishu,
+ * Yuque, WeChat MP, Word, or email clients that strip `<style>` tags.
+ */
+export async function buildRichClipboardPayload(
+  snapshot: ExportSnapshot,
+): Promise<{ html: string; text: string }> {
+  const content = snapshot.content.cloneNode(true) as HTMLElement;
+  for (const block of content.querySelectorAll<HTMLElement>('pre > code[data-language]')) {
+    const language = block.dataset.language!.toLowerCase();
+    if (language === 'mermaid') {
+      const media = await renderDiagramMedia(block.textContent ?? '', 'light', snapshot.bodyFont);
+      const wrapper = document.createElement('p');
+      wrapper.setAttribute('style', 'margin:1em 0;text-align:center;');
+      const img = document.createElement('img');
+      img.src = media.src;
+      img.alt = 'Mermaid 图表';
+      img.setAttribute('style', `width:${media.width}px;max-width:100%;height:auto;`);
+      wrapper.append(img);
+      block.parentElement!.replaceWith(wrapper);
+    }
+  }
+  for (const [selector, style] of Object.entries(RICH_INLINE_STYLES)) {
+    content.querySelectorAll<HTMLElement>(selector).forEach((element) => {
+      if (selector === 'code' && element.parentElement?.tagName.toLowerCase() === 'pre') {
+        element.setAttribute('style', 'background:transparent;padding:0;font-size:inherit;');
+        return;
+      }
+      const existing = element.getAttribute('style');
+      element.setAttribute('style', existing ? `${style}${existing}` : style);
+    });
+  }
+  const html = `<section style="font-family:-apple-system,'Segoe UI','Microsoft YaHei',sans-serif;font-size:15px;line-height:1.75;color:#344054;">${content.innerHTML}</section>`;
+  const text = extractStructuredPlainText(content)
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return { html, text };
+}
+
+export async function copyRichHTML(snapshot: ExportSnapshot): Promise<void> {
+  const { html, text } = await buildRichClipboardPayload(snapshot);
+  if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        'text/html': new Blob([html], { type: 'text/html' }),
+        'text/plain': new Blob([text], { type: 'text/plain' }),
+      }),
+    ]);
+    return;
+  }
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  throw new Error('当前环境不支持剪贴板写入');
+}

@@ -37,7 +37,7 @@ describe('shortcut definitions', () => {
   it('covers every action exactly once with default bindings and no conflicts', () => {
     const ids = SHORTCUT_DEFINITIONS.map((d) => d.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.length).toBe(12);
+    expect(ids.length).toBe(13);
 
     const defaultKeys = Object.keys(DEFAULT_SHORTCUTS) as ShortcutAction[];
     expect(defaultKeys.sort()).toEqual([...ids].sort());
@@ -51,6 +51,7 @@ describe('shortcut definitions', () => {
     expect(DEFAULT_SHORTCUTS).toEqual({
       new: ['ctrl+n'],
       open: ['ctrl+o'],
+      quickOpen: ['ctrl+p'],
       save: ['ctrl+s'],
       saveAs: ['ctrl+shift+s'],
       search: ['ctrl+f'],

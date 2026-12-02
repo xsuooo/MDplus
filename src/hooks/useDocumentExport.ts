@@ -21,7 +21,7 @@ export function useDocumentExport(
   const exportBusy = useRef(false);
   /* ---------- 导出功能 ---------- */
   const handleExport = useCallback(
-    async (format: 'html' | 'pdf') => {
+    async (format: 'html' | 'pdf' | 'rich-text') => {
       if (!activeTab || exportBusy.current) return;
       exportBusy.current = true;
       setExporting(true);
@@ -35,8 +35,10 @@ export function useDocumentExport(
         if (!tab || !editor) throw new Error('编辑器尚未就绪，请稍后重试');
         const content = resolveContent(tab),
           version = tabRuntime.current[tab.id]?.contentVersion ?? 0;
-        const [imagesReady, { assertExportBytes, captureExport, exportHTML, exportPDF }] =
-          await Promise.all([prepareCurrentImages(tab.id), import('../lib/export')]);
+        const [
+          imagesReady,
+          { assertExportBytes, captureExport, copyRichHTML, exportHTML, exportPDF },
+        ] = await Promise.all([prepareCurrentImages(tab.id), import('../lib/export')]);
         const current = tabsRef.current.find((candidate) => candidate.id === tab.id);
         if (
           !imagesReady ||
@@ -87,10 +89,16 @@ export function useDocumentExport(
         });
         if (format === 'html') {
           if (await exportHTML(snapshot)) await showMessage('HTML 导出成功', 'info');
+        } else if (format === 'rich-text') {
+          await copyRichHTML(snapshot);
+          await showMessage('已复制为富文本，可直接粘贴到飞书、语雀或邮件', 'info');
         } else await exportPDF(snapshot);
       } catch (err) {
         console.error('导出失败', err);
-        await showMessage(`导出失败: ${errorMessage(err)}`, 'error');
+        await showMessage(
+          `${format === 'rich-text' ? '复制富文本失败' : '导出失败'}: ${errorMessage(err)}`,
+          'error',
+        );
       } finally {
         images?.release();
         exportBusy.current = false;
@@ -101,6 +109,7 @@ export function useDocumentExport(
   );
   const handleExportHTML = useCallback(() => handleExport('html'), [handleExport]);
   const handleExportPDF = useCallback(() => handleExport('pdf'), [handleExport]);
+  const handleCopyRichText = useCallback(() => handleExport('rich-text'), [handleExport]);
 
-  return { exporting, handleExportHTML, handleExportPDF };
+  return { exporting, handleExportHTML, handleExportPDF, handleCopyRichText };
 }

@@ -118,9 +118,45 @@
       "request": "#/$defs/ExternalLinkRequest",
       "response": "#/$defs/Void",
       "error": "#/$defs/StringError"
+    },
+    "list_workspace_files": {
+      "request": "#/$defs/WorkspaceRootRequest",
+      "response": "#/$defs/WorkspaceFileList",
+      "error": "#/$defs/StringError"
+    },
+    "reveal_in_explorer": {
+      "request": "#/$defs/PathRequest",
+      "response": "#/$defs/Void",
+      "error": "#/$defs/StringError"
     }
   },
   "$defs": {
+    "WorkspaceRootRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["root"],
+      "properties": {
+        "root": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "WorkspaceFileEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "relativePath", "name"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "relativePath": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 }
+      }
+    },
+    "WorkspaceFileList": {
+      "type": "array",
+      "maxItems": 500,
+      "items": { "$ref": "#/$defs/WorkspaceFileEntry" }
+    },
     "ExternalLinkRequest": {
       "type": "object",
       "additionalProperties": false,

@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   releaseImages: vi.fn(),
   html: vi.fn(),
   pdf: vi.fn(),
+  rich: vi.fn(),
   prepare: vi.fn(),
   message: vi.fn(),
   clear: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock('../src/lib/imageOps', () => ({
 vi.mock('../src/lib/export', () => ({
   assertExportBytes: vi.fn(),
   captureExport: mocks.captureExport,
+  copyRichHTML: mocks.rich,
   exportHTML: mocks.html,
   exportPDF: mocks.pdf,
 }));

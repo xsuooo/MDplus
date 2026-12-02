@@ -24,4 +24,6 @@ pub const COMMANDS: &[&str] = &[
     "read_recovery_snapshot",
     "delete_recovery_snapshot",
     "open_external_link",
+    "list_workspace_files",
+    "reveal_in_explorer",
 ];
