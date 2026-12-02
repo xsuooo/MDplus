@@ -765,10 +765,10 @@ summary {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .editor-tab[data-ready='false'] .milkdown-container {
+  .editor-tab.active[data-ready='false'] {
     opacity: 0.9;
   }
-  .editor-tab[data-ready='true'] .milkdown-container {
+  .editor-tab.active[data-ready='true'] {
     transition: opacity var(--motion-fast) var(--ease-out);
   }
   .source-editor:not([hidden]) .source-editor-head {
