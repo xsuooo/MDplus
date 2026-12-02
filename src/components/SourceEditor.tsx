@@ -10,8 +10,8 @@ import {
 import { pasteSourceImage } from '../lib/sourcePaste';
 import { isComposingEvent } from '../lib/shortcuts';
 import { IconCode } from './icons';
-import { mapTextOffset } from '../lib/textPosition';
-import { mapSourceScroll } from '../lib/sourcePosition';
+import { mapTextOffset } from '../lib/position/textPosition';
+import { mapSourceScroll } from '../lib/position/sourcePosition';
 import {
   mapSourceEditOffset,
   prepareSourceEdits,
@@ -25,7 +25,7 @@ import {
   getImageUrls,
   mapImageOffset,
   rewriteImageReferences,
-  type PendingImageReference,
+  type UrlRewrite,
 } from '../lib/imagePaths';
 import {
   imageIdentityReferences,
@@ -45,7 +45,7 @@ interface SourceEditorProps {
   active?: boolean;
   onRegister?: (tabId: string, input: HTMLTextAreaElement | null) => void;
   onApi?: (tabId: string, api: SourceEditorApi | null) => void;
-  imageRewrites?: PendingImageReference[];
+  imageRewrites?: UrlRewrite[];
 }
 
 interface Snapshot {
@@ -53,7 +53,7 @@ interface Snapshot {
   start: number;
   end: number;
 }
-function rewriteSnapshot(snapshot: Snapshot, references: PendingImageReference[]): Snapshot {
+function rewriteSnapshot(snapshot: Snapshot, references: UrlRewrite[]): Snapshot {
   return {
     text: rewriteImageReferences(snapshot.text, references),
     start: mapImageOffset(snapshot.text, references, snapshot.start),
@@ -65,6 +65,13 @@ function rewriteSnapshot(snapshot: Snapshot, references: PendingImageReference[]
 const HISTORY_LIMIT = LIMITS.sourceHistory;
 /** 连续输入合并成一个撤销步骤的时间窗口(毫秒) */
 const COALESCE_MS = SOURCE_HISTORY_COALESCE_MS;
+
+export const SourceEditorTab = memo(function SourceEditorTab(props: SourceEditorProps) {
+  const visited = useRef(props.active);
+  if (props.active) visited.current = true;
+  // Start retaining the draft, textarea, and undo history on the first source visit.
+  return visited.current ? <SourceEditor {...props} /> : null;
+});
 
 /**
  * 源码模式:一个全屏覆盖的 Markdown 源文本编辑区。
@@ -401,18 +408,18 @@ export const SourceEditor = memo(function SourceEditor({
   };
 
   return (
-    <div className="source-editor" hidden={!active} aria-label="Markdown 源码编辑">
+    <div className="source-editor" hidden={!active} aria-label="Markdown 原文编辑">
       <div className="source-editor-head">
         <div className="source-editor-title">
-          <IconCode size={15} /> <span>源码模式</span>
+          <IconCode size={15} /> <span>Markdown 原文</span>
         </div>
         <button
           className="source-editor-close"
           onClick={onClose}
-          title="返回编辑模式"
-          aria-label="返回编辑模式"
+          title="返回正文编辑"
+          aria-label="返回正文编辑"
         >
-          完成
+          返回正文
         </button>
       </div>
       <textarea
@@ -448,7 +455,7 @@ export const SourceEditor = memo(function SourceEditor({
         onMouseUp={rememberSelection}
         onPaste={handlePaste}
         spellCheck={false}
-        aria-label="Markdown 源码"
+        aria-label="Markdown 原文"
       />
     </div>
   );

@@ -84,9 +84,7 @@ export async function runWindowOpenRegression(testCase: WindowOpenCase): Promise
     );
     const scroller = document.querySelector<HTMLElement>('.editor-tab.active .milkdown-container');
     const bodyFamily = delayedFile ? '"MDPlus LXGW WenKai"' : '"MDPlus MiSans"';
-    const codeFamilies = delayedFile
-      ? ['"MDPlus Cascadia Code"', '"MDPlus MiSans"']
-      : ['"MDPlus JetBrains Mono"', '"MDPlus Sarasa Gothic SC"'];
+    const versionFont = delayedFile ? '"MDPlus Cascadia Code"' : '"MDPlus JetBrains Mono"';
     return {
       at: performance.now() - began,
       theme: document.documentElement.dataset.theme,
@@ -115,7 +113,7 @@ export async function runWindowOpenRegression(testCase: WindowOpenCase): Promise
       fontsLoaded: [
         document.fonts.check(`400 16px ${bodyFamily}`, '中文 Mixed'),
         document.fonts.check(`${delayedFile ? 500 : 600} 16px ${bodyFamily}`, '中文 Bold'),
-        ...codeFamilies.map((family) => document.fonts.check(`400 16px ${family}`, '中文 Mixed')),
+        document.fonts.check(`400 11px ${versionFont}`, 'v0123456789.'),
       ],
     };
   };
@@ -221,7 +219,7 @@ export async function runWindowOpenRegression(testCase: WindowOpenCase): Promise
     const first = shows[0];
     check(
       first.fontsLoaded.every(Boolean),
-      'Selected body/code fonts were unavailable at first show',
+      'Visible body and version fonts were unavailable at first show',
     );
     check(
       first.theme === (delayedPreferences || delayedFile ? 'dark' : 'light'),
@@ -229,6 +227,13 @@ export async function runWindowOpenRegression(testCase: WindowOpenCase): Promise
     );
     const layoutDeltas: Record<string, number> = {};
     if (delayedRecents) {
+      const fallback = [...document.fonts].find(
+        (face) => face.family.includes('MDPlus Sarasa Gothic SC') && face.weight === '400',
+      );
+      check(
+        fallback?.status === 'unloaded',
+        `Welcome requested the unused Chinese code fallback: ${fallback?.status}`,
+      );
       check(
         first.welcome &&
           first.recentNames.join('|') === recentFiles.map((file) => file.name).join('|') &&
@@ -275,10 +280,8 @@ export async function runWindowOpenRegression(testCase: WindowOpenCase): Promise
       );
       fileGate.resolve();
       await until(
-        () =>
-          document.querySelector('.editor-tab.active .ProseMirror h1') &&
-          document.querySelector<HTMLTextAreaElement>('.source-textarea')?.value === markdown,
-        'command-line file rendered with its original source',
+        () => document.querySelector('.editor-tab.active[data-ready="true"] .ProseMirror h1'),
+        'command-line file rendered',
         () => samples.push(capture()),
       );
       await observe();
@@ -293,33 +296,40 @@ export async function runWindowOpenRegression(testCase: WindowOpenCase): Promise
           getComputedStyle(code).fontFamily.includes('MDPlus MiSans'),
         'Late document mounting lost the body/code font preference or flashed welcome',
       );
+      document.querySelector<HTMLButtonElement>('button[aria-label="切换 Markdown 模式"]')!.click();
+      await until(
+        () => document.querySelector<HTMLTextAreaElement>('.source-textarea')?.value === markdown,
+        'the first visit to source shows the original file',
+      );
     } else {
       await until(
         () =>
           native.geometry.visible &&
           document.querySelector('.app[data-starting="false"]') &&
-          document.querySelector('.welcome') &&
-          document
-            .querySelector('.session-restore-notice')
-            ?.textContent?.includes('fixture startup file unavailable'),
-        'visible startup error',
+          document.querySelector('.welcome'),
+        'welcome after unavailable startup file',
       );
       const showIndex = commands.findIndex((entry) => entry.command === 'plugin:window|show');
       const focusIndex = commands.findIndex((entry) => entry.command === 'plugin:window|set_focus');
       check(
         showIndex >= 0 && showIndex < focusIndex && messages.length === 0,
-        'The aggregated startup error blocked revealing and focusing its parent window',
+        'An unavailable startup file blocked revealing and focusing its parent window',
       );
       check(
-        document.querySelector('.session-restore-notice li')?.textContent?.includes(filePath) &&
-          document.querySelector('.session-restore-notice button')?.textContent === '重试恢复',
-        'The failed launch file was not identified with a retryable error',
+        !document.querySelector('.session-restore-notice'),
+        'An unavailable startup file showed a persistent reminder',
       );
       check(
         !document.querySelector('.welcome-recent-item') &&
           JSON.stringify(settings.get('recent-files')) === '[]',
         'The failed startup document remained in the recent list',
       );
+      document.querySelector<HTMLButtonElement>('button[aria-label="打开最近文件"]')!.click();
+      await until(
+        () => document.querySelector('.recent-session-retry'),
+        'failed startup file remains retryable from recent files',
+      );
+      document.querySelector<HTMLElement>('.menu-mask')!.click();
       await observe(200);
     }
     check(shows.length === 1, `Startup showed the window ${shows.length} times`);

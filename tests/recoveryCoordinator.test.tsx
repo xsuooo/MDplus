@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RecoveryModal } from '../src/components/RecoveryModal';
-import { useDocumentSession } from '../src/hooks/useDocumentSession';
+import { useWorkspace } from '../src/hooks/useWorkspace';
 import { useRecovery } from '../src/hooks/useRecovery';
 import { Presence } from '../src/lib/presence';
-import { clearRecovery } from '../src/lib/recovery';
+import { deleteSnapshot } from '../src/lib/recovery';
 
 const mocks = vi.hoisted(() => ({
   restore: vi.fn(),
@@ -23,7 +31,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 vi.mock('../src/lib/dialog', () => ({ showMessage: mocks.message, confirmDialog: vi.fn() }));
-vi.mock('../src/lib/editor', () => ({ setMarkdown: vi.fn() }));
+vi.mock('../src/lib/editorCommands', () => ({ setMarkdown: vi.fn() }));
 vi.mock('../src/lib/imageOps', () => ({
   clearPendingImages: mocks.clearImages,
   restorePendingImages: mocks.installImages,
@@ -45,9 +53,9 @@ function restored(id: string) {
 }
 function setup() {
   return renderHook(() => {
-    const session = useDocumentSession();
-    const recovery = useRecovery(session);
-    return { session, recovery };
+    const workspace = useWorkspace();
+    const recovery = useRecovery(workspace);
+    return { workspace, recovery };
   });
 }
 beforeEach(() => {
@@ -66,6 +74,72 @@ afterEach(() => {
 });
 
 describe('recovery identity and publication', () => {
+  it.each([
+    ['recovered.md', 'recovered (恢复).md'],
+    ['recovered (恢复).md', 'recovered (恢复).md'],
+    ['recovered (恢复) (恢复).MD', 'recovered (恢复).md'],
+    ['2026 (恢复) notes.md', '2026 (恢复) notes (恢复).md'],
+  ])('marks recovery once for %s', async (title, expected) => {
+    mocks.restore.mockImplementation(async (id: string) => {
+      const copy = restored(id);
+      return { ...copy, snapshot: { ...copy.snapshot, title } };
+    });
+    const hook = setup();
+    await act(async () => {
+      await hook.result.current.recovery.handleRestore('title-check');
+    });
+    const tab = hook.result.current.workspace.tabs.find((entry) => entry.id === 'title-check');
+    expect(tab).toMatchObject({ id: 'title-check', title: expected, path: null, isNew: true });
+    expect(hook.result.current.workspace.resolveContent(tab!)).toBe('original');
+    expect(mocks.restore).toHaveBeenCalledTimes(1);
+    expect(mocks.installImages).toHaveBeenCalledTimes(1);
+  });
+  it('preserves a recovery suffix belonging to an original file', async () => {
+    mocks.restore.mockImplementation(async (id: string) => {
+      const copy = restored(id);
+      return {
+        ...copy,
+        snapshot: {
+          ...copy.snapshot,
+          title: 'saved (恢复).md',
+          originalPath: 'C:\\notes\\saved (恢复).md',
+        },
+      };
+    });
+    const hook = setup();
+    await act(async () => {
+      await hook.result.current.recovery.handleRestore('saved-name');
+    });
+    const tab = hook.result.current.workspace.tabs.find((entry) => entry.id === 'saved-name');
+    expect(tab).toMatchObject({ title: 'saved (恢复) (恢复).md', path: null, isNew: true });
+    expect(hook.result.current.workspace.resolveContent(tab!)).toBe('original');
+  });
+  it('shows a cleanup warning while keeping an intact recovery available', () => {
+    const entries = [
+      {
+        id: 'locked',
+        title: 'intact draft',
+        originalPath: null,
+        updatedAt: 1,
+        damaged: false,
+        cleanupError: 'file is locked',
+      },
+    ];
+    render(
+      <RecoveryModal
+        entries={entries}
+        onRestore={async () => {}}
+        onRemove={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByRole('status').textContent).toContain('自动清理');
+    expect(screen.getByText('intact draft')).toBeTruthy();
+    expect((screen.getByRole('button', { name: '恢复副本' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
+
   it('shares an in-flight restore instead of adding a duplicate id or installing images twice', async () => {
     const gate = deferred<ReturnType<typeof restored>>();
     mocks.restore.mockReturnValue(gate.promise);
@@ -81,7 +155,7 @@ describe('recovery identity and publication', () => {
       gate.resolve(restored('shared'));
       await Promise.all([first, second]);
     });
-    expect(hook.result.current.session.tabsRef.current.map((tab) => tab.id)).toEqual(['shared']);
+    expect(hook.result.current.workspace.tabsRef.current.map((tab) => tab.id)).toEqual(['shared']);
     expect(mocks.installImages).toHaveBeenCalledTimes(1);
   });
 
@@ -89,8 +163,8 @@ describe('recovery identity and publication', () => {
     const gate = deferred<ReturnType<typeof restored>>();
     mocks.restore.mockReturnValue(gate.promise);
     function Harness() {
-      const session = useDocumentSession();
-      const recovery = useRecovery(session);
+      const workspace = useWorkspace();
+      const recovery = useRecovery(workspace);
       return (
         <>
           <button onClick={() => recovery.setRecoveryOpen(true)}>恢复管理</button>
@@ -110,15 +184,18 @@ describe('recovery identity and publication', () => {
               onClose={() => recovery.setRecoveryOpen(false)}
             />
           </Presence>
-          <output data-testid="tab-ids">{session.tabs.map((tab) => tab.id).join(',')}</output>
+          <output data-testid="tab-ids">{workspace.tabs.map((tab) => tab.id).join(',')}</output>
         </>
       );
     }
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: '恢复管理' }));
     fireEvent.click(screen.getByRole('button', { name: '恢复副本' }));
-    expect((screen.getByRole('button', { name: '恢复副本' }) as HTMLButtonElement).disabled).toBe(
+    expect((screen.getByRole('button', { name: '恢复中…' }) as HTMLButtonElement).disabled).toBe(
       true,
+    );
+    expect(within(screen.getByRole('dialog')).getByRole('status').textContent).toContain(
+      '正在恢复「recovered」为新副本',
     );
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -137,19 +214,19 @@ describe('recovery identity and publication', () => {
     let operation!: Promise<void>;
     act(() => {
       operation = hook.result.current.recovery.handleRestore('taken');
-      hook.result.current.session.addTab(
+      hook.result.current.workspace.addTab(
         { title: 'newer', path: null, isNew: true, content: 'newer content' },
         'taken',
       );
-      hook.result.current.session.contentGenerations.current.taken = 7;
+      hook.result.current.workspace.runtimeOf('taken').contentVersion = 7;
     });
     await act(async () => {
       gate.resolve(restored('taken'));
       await operation;
     });
-    expect(hook.result.current.session.tabsRef.current).toHaveLength(1);
-    expect(hook.result.current.session.tabsRef.current[0].markdown).toBe('newer content');
-    expect(hook.result.current.session.contentGenerations.current.taken).toBe(7);
+    expect(hook.result.current.workspace.tabsRef.current).toHaveLength(1);
+    expect(hook.result.current.workspace.tabsRef.current[0].markdown).toBe('newer content');
+    expect(hook.result.current.workspace.tabRuntime.current['taken']?.contentVersion).toBe(7);
     expect(mocks.installImages).not.toHaveBeenCalled();
   });
 
@@ -162,11 +239,11 @@ describe('recovery identity and publication', () => {
       operation = hook.result.current.recovery.handleRestore('deleted');
     });
     await act(async () => {
-      await clearRecovery('deleted');
+      await deleteSnapshot('deleted');
       gate.resolve(restored('deleted'));
       await operation;
     });
-    expect(hook.result.current.session.tabsRef.current).toHaveLength(0);
+    expect(hook.result.current.workspace.tabsRef.current).toHaveLength(0);
     expect(mocks.installImages).not.toHaveBeenCalled();
   });
 
@@ -193,24 +270,24 @@ describe('recovery identity and publication', () => {
     });
     await act(() => hook.result.current.recovery.handleRestore('retry'));
     expect(mocks.restore).toHaveBeenCalledTimes(2);
-    expect(hook.result.current.session.tabsRef.current.map((tab) => tab.id)).toEqual(['retry']);
+    expect(hook.result.current.workspace.tabsRef.current.map((tab) => tab.id)).toEqual(['retry']);
   });
 
   it('does not reset a live tab when addTab is called again with its id', () => {
     const hook = setup();
     act(() => {
-      hook.result.current.session.addTab(
+      hook.result.current.workspace.addTab(
         { title: 'first', path: null, isNew: true, content: 'keep me' },
         'unique',
       );
-      hook.result.current.session.contentGenerations.current.unique = 9;
-      hook.result.current.session.addTab(
+      hook.result.current.workspace.runtimeOf('unique').contentVersion = 9;
+      hook.result.current.workspace.addTab(
         { title: 'second', path: null, isNew: true, content: 'do not replace' },
         'unique',
       );
     });
-    expect(hook.result.current.session.tabsRef.current).toHaveLength(1);
-    expect(hook.result.current.session.tabsRef.current[0].markdown).toBe('keep me');
-    expect(hook.result.current.session.contentGenerations.current.unique).toBe(9);
+    expect(hook.result.current.workspace.tabsRef.current).toHaveLength(1);
+    expect(hook.result.current.workspace.tabsRef.current[0].markdown).toBe('keep me');
+    expect(hook.result.current.workspace.tabRuntime.current['unique']?.contentVersion).toBe(9);
   });
 });

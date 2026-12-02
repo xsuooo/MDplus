@@ -9,10 +9,10 @@ import {
 } from '../lib/documentSession';
 import { errorMessage } from '../lib/errors';
 import { flushEditorUpdate } from '../lib/editorUpdates';
-import { pathKey } from '../lib/pathIdentity';
+import { pathKey } from '../lib/paths';
 import { loadDocumentSession, saveDocumentSession, setSessionRestoreEnabled } from '../lib/store';
 import type { Tab } from '../lib/types';
-import type { DocumentSession } from './useDocumentSession';
+import type { Workspace } from './useWorkspace';
 
 export interface WindowSessionController {
   captureClosingSession: () => void;
@@ -33,17 +33,17 @@ interface ClosingSession {
 const POSITION_SAVE_DELAY = 500;
 
 /** Coordinates metadata persistence independently of the manual draft-recovery journal. */
-export function useSessionPersistence(session: DocumentSession) {
+export function useSessionPersistence(workspace: Workspace) {
   const {
     tabs,
     activeId,
     sourceMode,
     tabsRef,
     currentView,
-    editorRegistry,
+    tabRuntime,
     rememberActive,
     captureTabPlace,
-  } = session;
+  } = workspace;
   const [sessionRestoreEnabled, setEnabled] = useState(true);
   const enabled = useRef(true);
   const preferenceChanged = useRef(false);
@@ -79,14 +79,14 @@ export function useSessionPersistence(session: DocumentSession) {
     if (readFailed.current)
       failures.unshift({
         path: '',
-        title: '上次会话',
-        message: '会话记录暂时无法读取。可重试；现有记录未被覆盖。',
+        title: '上次打开的文档',
+        message: '无法读取上次打开的文档列表。请重试，现有记录仍然保留。',
       });
     if (writeFailed.current)
       failures.unshift({
         path: '',
-        title: '会话记录',
-        message: '会话记录保存失败。可重试；文稿内容不受影响。',
+        title: '上次打开的文档列表',
+        message: '无法保存打开的文档列表。请重试，文档内容不受影响。',
       });
     setFailures((previous) =>
       previous.length === failures.length &&
@@ -127,12 +127,12 @@ export function useSessionPersistence(session: DocumentSession) {
   const sessionDocument = useCallback(
     (tab: Tab): SessionDocument | null => {
       if (!tab.path) return null;
-      const editor = editorRegistry.current[tab.id];
+      const editor = tabRuntime.current[tab.id]?.editor;
       if (editor) flushEditorUpdate(editor);
       const place = captureTabPlace(tab.id);
       return { path: tab.path, title: tab.title, ...(place ? { place } : {}) };
     },
-    [captureTabPlace, editorRegistry],
+    [captureTabPlace, tabRuntime],
   );
   const fingerprint = useCallback(
     () => JSON.stringify(tabsRef.current.map((tab) => [tab.id, tab.path])),
@@ -330,10 +330,7 @@ export function useSessionPersistence(session: DocumentSession) {
             ) &&
             !tabsRef.current.some((tab) => tab.path && pathKey(tab.path) === key)
           )
-            recordSessionFailure(
-              entry,
-              new Error('会话记录已重新读取，此文稿尚未恢复，可重试打开。'),
-            );
+            recordSessionFailure(entry, new Error('文档列表已更新，请重试打开此文档。'));
         }
     }
     if (!enabled.current || closing.current !== snapshot) return;

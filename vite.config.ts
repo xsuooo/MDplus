@@ -48,24 +48,14 @@ export default defineConfig(async () => ({
       ignored: ['**/src-tauri/**', '**/.audit/**', '**/_backup/**'],
     },
   },
-  // 4. code-split third-party deps into stable vendor chunks
-  //    仅分组同步依赖(React / 编辑器核心);mermaid 及其依赖交给
-  //    rollup 默认拆分,保持「用到时才加载」的异步分包。
+  // Keep React stable. Rollup splits the shared editor commands from the features
+  // loaded on the first document, export, or diagram.
   build: {
     chunkSizeWarningLimit: config.limits.chunkWarningKb,
     rollupOptions: {
       output: {
         manualChunks: {
           react: ['react', 'react-dom'],
-          editor: [
-            '@milkdown/kit',
-            '@milkdown/react',
-            '@milkdown/theme-nord',
-            '@milkdown/plugin-math',
-            '@milkdown/plugin-prism',
-            'katex',
-            'refractor',
-          ],
         },
       },
     },

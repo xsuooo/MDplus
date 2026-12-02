@@ -68,27 +68,22 @@
   color: var(--text-strong);
 }
 
-.image-drop-notice {
+.image-drop-notice,
+.image-stash-notice {
   align-items: center;
   min-height: 48px;
   padding-block: 2px;
 }
 
-.image-drop-notice .workflow-notice-close {
+.image-drop-notice .workflow-notice-close,
+.image-stash-notice .workflow-notice-close {
   width: 44px;
   height: 44px;
 }
 
 .recent-session-preference {
   padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-}
-
-.recent-session-preference p {
-  margin: 4px 0 0 26px;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.5;
+  border-top: 1px solid var(--border);
 }
 
 .recent-session-setting,
@@ -137,7 +132,8 @@ body.dragging::after {
     gap: 6px;
     padding: 8px;
   }
-  .image-drop-notice {
+  .image-drop-notice,
+  .image-stash-notice {
     padding-block: 2px;
   }
 }

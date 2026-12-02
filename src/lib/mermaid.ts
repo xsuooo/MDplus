@@ -8,14 +8,10 @@ import { NodeSelection } from '@milkdown/prose/state';
 import type { MediaPreview } from './media';
 import { renderDiagramMedia } from './diagramRender';
 import { normalizeBodyFont } from './editorFont';
+import { afterThemeFade } from './themeFade';
+import { registerMermaidRenderer } from './mermaidTheme';
 
-/** 当前存活视图的重渲染器集合,用于主题切换时让已渲染图表跟随重绘 */
-const activeRenderers = new Set<() => Promise<void>>();
-
-/** 主题变化时,让所有已渲染的 mermaid 图表按新主题重绘 */
-export async function refreshMermaidTheme(): Promise<void> {
-  await Promise.all([...activeRenderers].map((render) => render()));
-}
+export { refreshMermaidTheme } from './mermaidTheme';
 
 /**
  * Mermaid 图表渲染插件。
@@ -229,6 +225,10 @@ const mermaidView =
           if (holder.firstElementChild !== displayedPreview || holder.childElementCount !== 1)
             holder.replaceChildren(displayedPreview);
         } else holder.replaceChildren();
+        // Mermaid lays out synchronously for a long time. After a theme change the surfaces
+        // finish their color fade first; the current diagram stays in place meanwhile.
+        await afterThemeFade();
+        if (isDestroyed || token !== renderToken) return;
         const nextMedia = await renderDiagramMedia(code, theme, font, {
           signal: controller.signal,
           reuse: true,
@@ -293,7 +293,7 @@ const mermaidView =
         media = undefined;
         displayedPreview = undefined;
         enlarge.disabled = true;
-        holder.textContent = `图表无法预览。请点击“编辑图表”修正源码。\n${errorMessage(err)}`;
+        holder.textContent = `图表无法预览。请点击“编辑图表”检查内容。\n${errorMessage(err)}`;
         holder.className = 'md-mermaid-holder md-mermaid-error';
         dom.classList.remove('loading');
       } finally {
@@ -313,13 +313,13 @@ const mermaidView =
       const ta = document.createElement('textarea');
       sourceInput = ta;
       ta.className = 'md-mermaid-textarea';
-      ta.setAttribute('aria-label', 'Mermaid 图表源码');
+      ta.setAttribute('aria-label', 'Mermaid 图表内容');
       ta.value = code;
       const bar = document.createElement('div');
       bar.className = 'md-mermaid-bar';
       const hint = document.createElement('span');
       hint.className = 'md-mermaid-hint';
-      hint.textContent = 'Mermaid 源码 · 失焦后自动预览';
+      hint.textContent = '编辑 Mermaid 图表';
       const btn = document.createElement('button');
       btn.className = 'md-mermaid-commit';
       btn.textContent = '预览';
@@ -374,8 +374,9 @@ const mermaidView =
     void renderDiagram(currentCode);
 
     // 注册到主题刷新集合,销毁时移除
-    const renderer = () => (isEditing ? Promise.resolve() : renderDiagram(currentCode));
-    activeRenderers.add(renderer);
+    const unregisterRenderer = registerMermaidRenderer(() =>
+      isEditing ? Promise.resolve() : renderDiagram(currentCode),
+    );
 
     return {
       dom,
@@ -400,7 +401,7 @@ const mermaidView =
         finishPendingLoad?.();
         previews.clear();
         displayedPreview = undefined;
-        activeRenderers.delete(renderer);
+        unregisterRenderer();
       },
     };
   };

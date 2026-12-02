@@ -18,6 +18,7 @@ export const appearanceCases = [
   'theme-quiet-dialog',
   'theme-pointer-through',
   'theme-outline-budget',
+  'theme-document-budget',
 ] as const;
 export type AppearanceCase = (typeof appearanceCases)[number];
 
@@ -31,6 +32,16 @@ async function until(condition: () => unknown) {
     check(performance.now() < deadline, 'Appearance regression timed out');
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   }
+}
+
+// Compare rendered surfaces with semantic tokens, not a superseded fixed palette.
+function tokenColor(token: string): string {
+  const probe = document.createElement('span');
+  probe.style.color = `var(${token})`;
+  document.body.append(probe);
+  const color = getComputedStyle(probe).color;
+  probe.remove();
+  return color;
 }
 
 function click(selector: string) {
@@ -114,6 +125,7 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
+  let restoreMermaid = () => {};
   root.render(<App />);
   try {
     await until(() => document.querySelector('button[title="新建文档 (Ctrl+N)"]'));
@@ -124,7 +136,7 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
       );
       const surface = document.querySelector('.app')!;
       check(
-        getComputedStyle(surface).backgroundColor === 'rgb(238, 242, 245)',
+        getComputedStyle(surface).backgroundColor === tokenColor('--bg'),
         'Initial surface is fading from an unthemed background',
       );
       check(
@@ -133,10 +145,10 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
       );
       return `${testCase}: first layout has final colors without a theme entrance`;
     }
-    click('button[title="新建文档 (Ctrl+N)"]');
-    await until(() => document.querySelector('.newfile-card'));
     if (testCase === 'theme-quiet-dialog') {
-      for (const element of document.querySelectorAll('.modal, .newfile-card')) {
+      click('button[aria-label="打开快捷键设置"]');
+      await until(() => document.querySelector('.shortcut-modal'));
+      for (const element of document.querySelectorAll('.modal, .shortcut-kbd')) {
         check(
           getComputedStyle(element).transform === 'none',
           'Dialog moved or scaled during entry',
@@ -149,9 +161,10 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
           );
         }
       }
-      return `${testCase}: modal and options have no scale, slide or bounce`;
+      return `${testCase}: dialog and controls have no scale, slide or bounce`;
     }
-    click('.newfile-card:nth-child(2)');
+    await until(() => document.querySelector('.welcome-example'));
+    click('.welcome-example');
     const ready = () =>
       document.querySelector('.md-mermaid-holder img') &&
       !document.querySelector('.md-mermaid-node.loading');
@@ -167,7 +180,7 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
         (_, i) =>
           `## Heading ${i}\n\nParagraph ${i}.\n\n${i < 13 ? `![Picture ${i}](${picture})\n\n` : ''}`,
       ).join('');
-      click('button[aria-label="切换源码模式"]');
+      click('button[aria-label="切换 Markdown 模式"]');
       await until(() => document.querySelector('.source-editor:not([hidden]) .source-textarea'));
       const source = document.querySelector<HTMLTextAreaElement>(
         '.source-editor:not([hidden]) .source-textarea',
@@ -177,7 +190,7 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
         markdown,
       );
       source.dispatchEvent(new Event('input', { bubbles: true }));
-      click('button[aria-label="切换源码模式"]');
+      click('button[aria-label="切换 Markdown 模式"]');
       await until(() => !document.querySelector('.source-editor:not([hidden])'));
       click('button[aria-label="打开目录"]');
       await until(() => document.querySelectorAll('.outline-item').length === 400);
@@ -212,6 +225,95 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
       );
       return `${testCase}: 400 directory rows, no per-row theme animations, document and scroll preserved`;
     }
+    if (testCase === 'theme-document-budget') {
+      const fence = '```';
+      const markdown =
+        Array.from(
+          { length: 300 },
+          (_, i) => `- item ${i} with [a link](https://example.com/${i})`,
+        ).join('\n') +
+        '\n\n' +
+        Array.from(
+          { length: 12 },
+          (_, i) => `${fence}ts\nconst value${i} = ${i};\n${fence}\n`,
+        ).join('\n');
+      click('button[aria-label="切换 Markdown 模式"]');
+      await until(() => document.querySelector('.source-editor:not([hidden]) .source-textarea'));
+      const source = document.querySelector<HTMLTextAreaElement>(
+        '.source-editor:not([hidden]) .source-textarea',
+      )!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        source,
+        markdown,
+      );
+      source.dispatchEvent(new Event('input', { bubbles: true }));
+      click('button[aria-label="切换 Markdown 模式"]');
+      await until(() => !document.querySelector('.source-editor:not([hidden])'));
+      const editor = document.querySelector<HTMLElement>('.editor-tab.active .ProseMirror')!;
+      await until(
+        () =>
+          editor.querySelectorAll('li').length === 300 &&
+          editor.querySelectorAll('.md-code-copy').length === 12,
+      );
+      await document.fonts.ready;
+      await settleAnimations();
+      const chrome = () =>
+        ['.statusbar-right', '.statusbar-actions', '.statusbar-theme-mode', '.statusbar-version']
+          .map((selector) => {
+            const box = document.querySelector(selector)!.getBoundingClientRect();
+            return `${selector}:${box.left},${box.width}`;
+          })
+          .join(' ');
+      const still = chrome();
+      let onChrome = 0;
+      for (const [label, theme] of [
+        ['浅色', 'dark'],
+        ['深色', 'light'],
+        ['跟随系统', 'light'],
+      ]) {
+        click(`button[aria-label="切换主题,当前为${label}"]`);
+        await until(
+          () =>
+            document.documentElement.dataset.theme === theme &&
+            !document.querySelector(`button[aria-label="切换主题,当前为${label}"]`),
+        );
+        await new Promise(requestAnimationFrame);
+        const running = document.getAnimations();
+        const inDocument = running.filter((animation) => {
+          const target = (animation.effect as KeyframeEffect | null)?.target;
+          return target instanceof Element && editor.contains(target);
+        });
+        check(
+          inDocument.length === 0,
+          `Theme queued ${inDocument.length} animations inside the document (list markers, code controls)`,
+        );
+        onChrome = Math.max(onChrome, running.length);
+        check(
+          chrome() === still,
+          `Theme mode after "${label}" moved the status bar: ${still} => ${chrome()}`,
+        );
+        check(
+          getComputedStyle(editor.querySelector('li')!, '::marker').color ===
+            tokenColor('--text-muted') &&
+            getComputedStyle(editor.querySelector('.md-code-copy')!).color ===
+              tokenColor('--text-muted'),
+          'List markers or code controls did not take the new theme at once',
+        );
+        if (theme === 'dark')
+          for (const logo of document.querySelectorAll('.toolbar-brand-logo svg'))
+            check(
+              getComputedStyle(logo).filter === 'none',
+              'Dark theme recolors the brand mark with a filter again',
+            );
+        await settleAnimations();
+      }
+      check(
+        getComputedStyle(document.querySelector('.brand-tile')!).fill ===
+          tokenColor('--brand-tile'),
+        'Brand tile does not follow its theme token',
+      );
+      return `${testCase}: 300 list items and 12 code blocks start no theme animation (${onChrome} on the app chrome); status bar stays put through all three modes; brand mark needs no filter`;
+    }
     if (
       [
         'theme-colors',
@@ -224,7 +326,7 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
       await document.fonts.ready;
       await settleAnimations();
       if (testCase === 'theme-source-colors' || testCase === 'theme-pointer-through') {
-        click('button[aria-label="切换源码模式"]');
+        click('button[aria-label="切换 Markdown 模式"]');
         await until(() => document.querySelector('.source-editor:not([hidden]) .source-textarea'));
       }
       const source = document.querySelector<HTMLTextAreaElement>(
@@ -238,6 +340,16 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
       const holder = document.querySelector<HTMLElement>('.md-mermaid-holder')!;
       const initialBox = holder.getBoundingClientRect();
       const before = source?.value;
+      const { default: mermaid } = await import('mermaid');
+      const renderDiagram = mermaid.render;
+      let diagramRenders = 0;
+      mermaid.render = (...args: Parameters<typeof renderDiagram>) => {
+        diagramRenders++;
+        return renderDiagram(...args);
+      };
+      restoreMermaid = () => {
+        mermaid.render = renderDiagram;
+      };
       click('button[aria-label="切换主题,当前为浅色"]');
       await until(() => document.querySelector('button[aria-label="切换主题,当前为深色"]'));
       if (testCase === 'theme-rapid-toggle') {
@@ -346,11 +458,11 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
               ),
             'Diagram surface did not follow the fast surface feedback',
           );
-          for (const [selector, expectedColor] of [
-            ['.ProseMirror', 'rgb(213, 221, 229)'],
-            ['.ProseMirror h1', 'rgb(244, 247, 250)'],
-            ['.ProseMirror strong', 'rgb(244, 247, 250)'],
-            ['.ProseMirror code', 'rgb(209, 218, 226)'],
+          for (const [selector, colorToken] of [
+            ['.ProseMirror', '--text'],
+            ['.ProseMirror h1', '--text-strong'],
+            ['.ProseMirror strong', '--text-strong'],
+            ['.ProseMirror code', '--code-text'],
           ]) {
             const element = document.querySelector(selector)!;
             check(
@@ -358,17 +470,18 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
               `Document leaf still queues its own theme animation: ${selector}`,
             );
             check(
-              getComputedStyle(element).color === expectedColor,
+              getComputedStyle(element).color === tokenColor(colorToken),
               `Document colors did not reach the latest theme immediately: ${selector}`,
             );
           }
         }
         await fade.finished;
+        check(diagramRenders === 0, 'Diagram layout started while the surfaces were still fading');
         await until(ready);
+        check(diagramRenders > 0, 'Theme change never re-rendered the diagram');
       }
       await settleAnimations();
-      const expectedBackground =
-        testCase === 'theme-rapid-toggle' ? 'rgb(251, 252, 253)' : 'rgb(21, 30, 39)';
+      const expectedBackground = tokenColor('--editor-bg');
       check(
         getComputedStyle(document.querySelector('.editor-area')!).backgroundColor ===
           expectedBackground,
@@ -393,7 +506,7 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
       return `${testCase}: theme feedback, geometry, scroll and source draft passed`;
     }
     if (testCase === 'font-presets') {
-      click('button[aria-label="切换源码模式"]');
+      click('button[aria-label="切换 Markdown 模式"]');
       await until(() => document.querySelector('.source-editor:not([hidden]) .source-textarea'));
       const source = document.querySelector<HTMLTextAreaElement>(
         '.source-editor:not([hidden]) .source-textarea',
@@ -471,6 +584,7 @@ export async function runAppearanceRegression(testCase: AppearanceCase): Promise
     }
     return `${testCase}: real App theme control and Mermaid lifecycle passed`;
   } finally {
+    restoreMermaid();
     root.unmount();
     host.remove();
     window.matchMedia = nativeMatchMedia;

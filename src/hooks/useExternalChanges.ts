@@ -7,61 +7,69 @@ import { computeStats } from '../lib/stats';
 import { needsDocumentProtection } from '../lib/documentProtection';
 import type { Tab } from '../lib/types';
 
-import type { DocumentSession } from './useDocumentSession';
+import type { Workspace } from './useWorkspace';
 import type { RecoveryController } from './useRecovery';
 
 const BACKGROUND_EXTERNAL_POLL_MS = EXTERNAL_POLL_MS * 15;
 
 export function useExternalChanges(
-  session: DocumentSession,
-  recovery: Pick<RecoveryController, 'cleanRecovery' | 'protectDraft'>,
+  workspace: Workspace,
+  recovery: Pick<RecoveryController, 'deleteRecoverySnapshot' | 'saveRecoverySnapshot'>,
 ) {
-  const { cleanRecovery, protectDraft } = recovery;
+  const { deleteRecoverySnapshot, saveRecoverySnapshot } = recovery;
   const {
     setTabs,
     activeId,
     activeTab,
-    tabMirror,
+    tabRuntime,
+    runtimeOf,
     tabsRef,
-    saveTimers,
-    saveQueues,
-    saveGenerations,
-    contentGenerations,
-    blockedExternalMtime,
-    detectedExternalStates,
-    externalChecks,
-    externalPrompts,
+    tabEpoch,
+    diskOf,
+    resumeAutoSave,
     currentView,
     syncEditor,
     updateTab,
     pauseAutoSave,
-  } = session;
+  } = workspace;
   const externalLastChecks = useRef<Record<string, number>>({});
   const previousActiveId = useRef(activeId);
   /* ---------- 外部文件变化检测 ---------- */
+  const reportUnreadable = useCallback(
+    async (tab: Tab) => {
+      if (tabRuntime.current[tab.id]?.disk?.pausedMtime === null) return;
+      pauseAutoSave(tab.id, null);
+      if (tab.id === activeId) {
+        await showMessage(
+          `无法读取「${tab.title}」的磁盘状态,文件可能已被删除或权限已变化。请点击工具栏「保存」手动处理。`,
+          'error',
+        );
+      } else {
+        updateTab(tab.id, { externalChanged: true });
+      }
+    },
+    [activeId, tabRuntime, pauseAutoSave, updateTab],
+  );
+
   const promptExternalReload = useCallback(
     async (tabId: string, detectedMtime: number, detectedRevision: string | null) => {
-      if (externalPrompts.current.has(tabId)) return;
-      externalPrompts.current.add(tabId);
+      if (tabRuntime.current[tabId]?.disk?.prompting) return;
+      diskOf(tabId).prompting = true;
       let images: PreparedImageReferences | undefined;
       try {
         const tab = tabsRef.current.find((candidate) => candidate.id === tabId);
-        if (!tab?.path || tab.dirty || tabId in saveQueues.current) return;
-        const version = contentGenerations.current[tabId] ?? 0;
-        const saveGeneration = saveGenerations.current[tabId] ?? 0;
+        if (!tab?.path || tab.dirty || tabRuntime.current[tabId]?.saveQueue !== undefined) return;
+        const version = tabRuntime.current[tabId]?.contentVersion ?? 0;
+        const saveGeneration = tabEpoch(tabId);
         const isCurrentDocument = () => {
           const latest = tabsRef.current.find((candidate) => candidate.id === tabId);
-          return (
-            !!latest &&
-            latest.path === tab.path &&
-            (saveGenerations.current[tabId] ?? 0) === saveGeneration
-          );
+          return !!latest && latest.path === tab.path && tabEpoch(tabId) === saveGeneration;
         };
         const canApply = () =>
           isCurrentDocument() &&
-          (contentGenerations.current[tabId] ?? 0) === version &&
+          (tabRuntime.current[tabId]?.contentVersion ?? 0) === version &&
           !tabsRef.current.find((candidate) => candidate.id === tabId)?.dirty &&
-          !(tabId in saveQueues.current);
+          !(tabRuntime.current[tabId]?.saveQueue !== undefined);
         const cancelReload = async () => {
           if (!isCurrentDocument()) return;
           // 不推进已知 mtime:下次检测仍需确认,自动保存也必须保留冲突保护。
@@ -95,7 +103,7 @@ export function useExternalChanges(
             console.warn('准备磁盘版本的图片失败', error);
             pauseAutoSave(tabId, detectedMtime);
             const active = tabId === currentView.current.activeId;
-            updateTab(tabId, { externalMtime: detectedMtime, externalChanged: !active });
+            updateTab(tabId, { diskMtime: detectedMtime, externalChanged: !active });
             if (active)
               await showMessage(
                 `无法载入「${tab.title}」磁盘版本中的图片,本次未重新加载,已保留本地内容。磁盘上的文件没有被改动。`,
@@ -120,16 +128,15 @@ export function useExternalChanges(
             await cancelReload();
             return;
           }
-          const previous = tabMirror.current[tabId];
+          const previous = tabRuntime.current[tabId]?.mirror;
           const nextStats = computeStats(content);
-          const timer = saveTimers.current[tabId];
+          const timer = tabRuntime.current[tabId]?.saveTimer;
           if (timer) clearTimeout(timer);
-          delete saveTimers.current[tabId];
-          contentGenerations.current[tabId] = version + 1;
-          delete blockedExternalMtime.current[tabId];
-          delete detectedExternalStates.current[tabId];
+          delete tabRuntime.current[tabId]?.saveTimer;
+          runtimeOf(tabId).contentVersion = version + 1;
+          resumeAutoSave(tabId);
           // 先提交新基线,避免同步编辑器回调把重载当作未保存输入。
-          tabMirror.current[tabId] = {
+          runtimeOf(tabId).mirror = {
             markdown: content,
             outline: previous?.outline ?? [],
             stats: nextStats,
@@ -140,7 +147,7 @@ export function useExternalChanges(
             markdown: content,
             stats: nextStats,
             dirty: false,
-            externalMtime: loadedMtime,
+            diskMtime: loadedMtime,
             diskRevision: snapshot.revision,
             externalChanged: false,
             preserveLocal: false,
@@ -148,33 +155,26 @@ export function useExternalChanges(
           });
           syncEditor(tabId, content);
           setTabs([...tabsRef.current]);
-          await cleanRecovery(tabId);
+          await deleteRecoverySnapshot(tabId);
           const current = tabsRef.current.find((candidate) => candidate.id === tabId);
-          if (current && needsDocumentProtection(current)) protectDraft(current);
+          if (current && needsDocumentProtection(current)) saveRecoverySnapshot(current);
         } else {
           // 保留本地内容时记录冲突 mtime,避免后续自动保存静默覆盖外部版本。
           pauseAutoSave(tabId, detectedMtime);
           updateTab(tabId, {
-            externalMtime: detectedMtime,
+            diskMtime: detectedMtime,
             externalChanged: tabId !== currentView.current.activeId,
           });
         }
       } catch (error) {
         const tab = tabsRef.current.find((candidate) => candidate.id === tabId);
-        if (blockedExternalMtime.current[tabId] !== -1) {
-          pauseAutoSave(tabId, -1);
-          if (tab?.id === activeId) {
-            await showMessage(
-              `无法读取「${tab.title}」的磁盘状态,文件可能已被删除或权限已变化。请点击工具栏「保存」手动处理。`,
-              'error',
-            );
-          } else {
-            updateTab(tabId, { externalChanged: true });
-          }
-        }
+        if (tab) await reportUnreadable(tab);
         console.warn('检测外部文件变化失败', error);
       } finally {
-        externalPrompts.current.delete(tabId);
+        {
+          const sync = tabRuntime.current[tabId]?.disk;
+          if (sync) sync.prompting = false;
+        }
         try {
           await images?.dispose();
         } catch (error) {
@@ -183,23 +183,20 @@ export function useExternalChanges(
       }
     },
     [
-      externalPrompts,
       tabsRef,
-      saveQueues,
-      contentGenerations,
-      saveGenerations,
+      tabRuntime,
+      runtimeOf,
+      tabEpoch,
       pauseAutoSave,
-      tabMirror,
-      saveTimers,
-      blockedExternalMtime,
-      detectedExternalStates,
+      reportUnreadable,
+      diskOf,
+      resumeAutoSave,
       updateTab,
       syncEditor,
       setTabs,
       currentView,
-      activeId,
-      cleanRecovery,
-      protectDraft,
+      deleteRecoverySnapshot,
+      saveRecoverySnapshot,
     ],
   );
 
@@ -208,16 +205,17 @@ export function useExternalChanges(
     if (!activeTab?.externalChanged || activeTab.dirty) return;
     void promptExternalReload(
       activeTab.id,
-      activeTab.externalMtime,
-      detectedExternalStates.current[activeTab.id]?.revision ?? activeTab.diskRevision,
+      activeTab.diskMtime,
+      tabRuntime.current[activeTab.id]?.disk?.detected?.revision ?? activeTab.diskRevision,
     );
   }, [
+    tabRuntime,
+    runtimeOf,
     activeTab?.dirty,
     activeTab?.diskRevision,
     activeTab?.externalChanged,
-    activeTab?.externalMtime,
+    activeTab?.diskMtime,
     activeTab?.id,
-    detectedExternalStates,
     promptExternalReload,
   ]);
 
@@ -227,13 +225,13 @@ export function useExternalChanges(
       if (
         !path ||
         candidate.dirty ||
-        candidate.id in saveQueues.current ||
-        externalChecks.current.has(candidate.id) ||
-        externalPrompts.current.has(candidate.id)
+        tabRuntime.current[candidate.id]?.saveQueue !== undefined ||
+        tabRuntime.current[candidate.id]?.disk?.checking ||
+        tabRuntime.current[candidate.id]?.disk?.prompting
       )
         return;
       externalLastChecks.current[candidate.id] = Date.now();
-      externalChecks.current.add(candidate.id);
+      diskOf(candidate.id).checking = true;
       void (async () => {
         try {
           // Keep full byte revisions: timestamps and file sizes can be preserved.
@@ -244,56 +242,34 @@ export function useExternalChanges(
             latest.path !== candidate.path ||
             latest.dirty ||
             latest.diskRevision !== candidate.diskRevision ||
-            latest.id in saveQueues.current
+            tabRuntime.current[latest.id]?.saveQueue !== undefined
           )
             return;
           if (disk.revision === null) throw new Error('文件已不在原位置');
           const mtime = disk.mtime ?? 0;
-          if (disk.revision === latest.diskRevision && mtime === latest.externalMtime) return;
-          const offered = detectedExternalStates.current[latest.id];
+          if (disk.revision === latest.diskRevision && mtime === latest.diskMtime) return;
+          const offered = tabRuntime.current[latest.id]?.disk?.detected;
           if (offered?.revision === disk.revision && offered.mtime === mtime) return;
-          detectedExternalStates.current[latest.id] = { revision: disk.revision, mtime };
+          diskOf(latest.id).detected = { revision: disk.revision, mtime };
           updateTab(latest.id, { preserveLocal: true });
           if (latest.id === activeId) {
             await promptExternalReload(latest.id, mtime, disk.revision);
           } else {
-            updateTab(latest.id, { externalMtime: mtime, externalChanged: true });
+            updateTab(latest.id, { diskMtime: mtime, externalChanged: true });
           }
         } catch (error) {
           const latest = tabsRef.current.find((tab) => tab.id === candidate.id);
-          if (
-            latest &&
-            latest.path === candidate.path &&
-            blockedExternalMtime.current[latest.id] !== -1
-          ) {
-            pauseAutoSave(latest.id, -1);
-            if (latest.id === activeId) {
-              await showMessage(
-                `无法读取「${latest.title}」的磁盘状态,文件可能已被删除或权限已变化。请点击工具栏「保存」手动处理。`,
-                'error',
-              );
-            } else {
-              updateTab(latest.id, { externalChanged: true });
-            }
-          }
+          if (latest && latest.path === candidate.path) await reportUnreadable(latest);
           console.warn('检测外部文件变化失败', error);
         } finally {
-          externalChecks.current.delete(candidate.id);
+          {
+            const sync = tabRuntime.current[candidate.id]?.disk;
+            if (sync) sync.checking = false;
+          }
         }
       })();
     },
-    [
-      activeId,
-      blockedExternalMtime,
-      detectedExternalStates,
-      externalChecks,
-      externalPrompts,
-      pauseAutoSave,
-      promptExternalReload,
-      saveQueues,
-      tabsRef,
-      updateTab,
-    ],
+    [activeId, diskOf, tabRuntime, reportUnreadable, promptExternalReload, tabsRef, updateTab],
   );
 
   useEffect(() => {

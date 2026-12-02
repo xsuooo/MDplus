@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef } from 'react';
 import type { Tab } from '../lib/types';
 import { TAB_WHEEL_INITIAL, wheelStep, type TabWheelDirection } from '../lib/tabWheel';
 import { IconClose } from './icons';
-import { displayPath } from '../lib/pathDisplay';
+import { displayPath } from '../lib/paths';
 import { formatActionShortcuts, type ShortcutBindings } from '../lib/shortcuts';
 
 interface TabBarProps {
@@ -13,6 +13,16 @@ interface TabBarProps {
   onClose: (id: string) => void;
   onNew: () => void;
   onWheelSwitch?: (direction: TabWheelDirection) => void;
+}
+
+function TabTitle({ title }: { title: string }) {
+  const [name, extension] = title.split(/(\.(?:md|markdown))$/i);
+  return (
+    <span className="tab-title">
+      {name}
+      {extension && <span className="tab-extension">{extension}</span>}
+    </span>
+  );
 }
 
 export const TabBar = memo(function TabBar({
@@ -105,6 +115,8 @@ export const TabBar = memo(function TabBar({
     }
   };
 
+  if (!tabs.length) return null;
+
   return (
     <div className="tabbar" role="tablist" aria-label="打开的文档" ref={barRef}>
       <div className="tabbar-tabs" ref={stripRef}>
@@ -126,7 +138,7 @@ export const TabBar = memo(function TabBar({
             title={tab.path ? displayPath(tab.path) : tab.title}
             tabIndex={tab.id === activeId ? 0 : -1}
             aria-selected={tab.id === activeId}
-            aria-label={`${tab.title}${tab.path ? `,${displayPath(tab.path)}` : ',尚未保存到磁盘'}${tab.dirty || tab.isNew ? ',尚未保存' : ''}${tab.externalChanged ? ',文件已在外部修改' : ''}`}
+            aria-label={`${tab.title}${tab.path ? `,${displayPath(tab.path)}` : ''}${tab.dirty || tab.isNew ? ',未保存' : ''}${tab.externalChanged ? ',文件已在其他应用中修改' : ''}`}
             onKeyDown={(event) => {
               if (event.target !== event.currentTarget) return;
               if (event.key === 'Enter' || event.key === ' ') {
@@ -154,8 +166,9 @@ export const TabBar = memo(function TabBar({
               data-dirty={tab.dirty || tab.isNew ? '1' : '0'}
               data-external={tab.externalChanged ? '1' : '0'}
               title={tab.externalChanged ? '文件已在外部修改' : undefined}
+              aria-hidden="true"
             />
-            <span className="tab-title">{tab.title}</span>
+            <TabTitle title={tab.title} />
             <button
               className="tab-close"
               onClick={(e) => {
@@ -165,7 +178,7 @@ export const TabBar = memo(function TabBar({
               title={`关闭 ${tab.title}`}
               aria-label={`关闭 ${tab.title}`}
             >
-              <IconClose size={16} strokeWidth={2} aria-hidden="true" />
+              <IconClose size={13} strokeWidth={1.7} aria-hidden="true" />
             </button>
           </div>
         ))}

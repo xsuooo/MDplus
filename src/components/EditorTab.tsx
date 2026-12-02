@@ -1,12 +1,12 @@
 import { memo, useEffect, useLayoutEffect, useRef } from 'react';
 import { useEditor, Milkdown, MilkdownProvider } from '@milkdown/react';
-import type { Editor } from '@milkdown/kit/core';
+import { editorViewCtx, type Editor } from '@milkdown/kit/core';
 import { createEditor, getCurrentState, getEditorImageReferences } from '../lib/editor';
 import {
-  resolveImageSource,
+  imagePreviewUrl,
   subscribeImageSources,
-  resolveImageIdentity,
-  resolveImageReference,
+  imageTokenForUrl,
+  imageUrlForToken,
   registerImageReachability,
   imageReferencesChanged,
   settleImageInsertion,
@@ -17,6 +17,7 @@ import type { MediaPreview } from '../lib/media';
 interface EditorTabProps {
   tabId: string;
   initialContent: string;
+  isNew: boolean;
   active: boolean;
   sourceMode: boolean;
   onUpdate: (id: string, update: EditorUpdate, isInitial?: boolean, coalesced?: boolean) => void;
@@ -44,33 +45,12 @@ export const EditorTab = memo(function EditorTab(props: EditorTabProps) {
   );
 });
 
-function EditorTabInner({
-  tabId,
-  initialContent,
-  active,
-  sourceMode,
-  onUpdate,
-  onActivity,
-  onRegister,
-  onImagePaste,
-  onMediaPreview,
-  onDocumentLink,
-}: EditorTabProps) {
-  const previewRef = useRef(onMediaPreview);
-  previewRef.current = onMediaPreview;
-  const onUpdateRef = useRef(onUpdate);
-  onUpdateRef.current = onUpdate;
-  const onActivityRef = useRef(onActivity);
-  onActivityRef.current = onActivity;
-  const onRegisterRef = useRef(onRegister);
-  onRegisterRef.current = onRegister;
-  const onImagePasteRef = useRef(onImagePaste);
-  onImagePasteRef.current = onImagePaste;
-  const linkRef = useRef(onDocumentLink);
-  linkRef.current = onDocumentLink;
-  const tabIdRef = useRef(tabId);
-  tabIdRef.current = tabId;
-  const initialContentRef = useRef(initialContent);
+function EditorTabInner(props: EditorTabProps) {
+  const { tabId, active, sourceMode } = props;
+  // The editor is created once; its callbacks read the newest props through this ref.
+  const latest = useRef(props);
+  latest.current = props;
+  const initialContentRef = useRef(props.initialContent);
   const initializedRef = useRef(false);
   const activity = useRef(0);
   useLayoutEffect(() => {
@@ -83,23 +63,24 @@ function EditorTabInner({
   const { get, loading } = useEditor(
     (root) =>
       createEditor(root, initialContentRef.current, {
-        onUpdate: (u, coalesced) => onUpdateRef.current(tabIdRef.current, u, false, coalesced),
-        onActivity: (u) => onActivityRef.current(tabIdRef.current, u),
+        onUpdate: (u, coalesced) =>
+          latest.current.onUpdate(latest.current.tabId, u, false, coalesced),
+        onActivity: (u) => latest.current.onActivity(latest.current.tabId, u),
         deferUpdates: true,
-        resolveImageSource: (url) => resolveImageSource(tabIdRef.current, url),
-        subscribeImageSources: (listener) => subscribeImageSources(tabIdRef.current, listener),
-        resolveImageIdentity: (url) => resolveImageIdentity(tabIdRef.current, url),
-        resolveImageReference: (token) => resolveImageReference(tabIdRef.current, token),
-        onImageReferencesChanged: () => imageReferencesChanged(tabIdRef.current),
-        onImagePasteSettled: (token) => settleImageInsertion(tabIdRef.current, token),
-        onMediaPreview: (media) => previewRef.current?.(media),
-        onDocumentLink: (href) => linkRef.current?.(tabIdRef.current, href),
+        imagePreviewUrl: (url) => imagePreviewUrl(latest.current.tabId, url),
+        subscribeImageSources: (listener) => subscribeImageSources(latest.current.tabId, listener),
+        imageTokenForUrl: (url) => imageTokenForUrl(latest.current.tabId, url),
+        imageUrlForToken: (token) => imageUrlForToken(latest.current.tabId, token),
+        onImageReferencesChanged: () => imageReferencesChanged(latest.current.tabId),
+        onImagePasteSettled: (token) => settleImageInsertion(latest.current.tabId, token),
+        onMediaPreview: (media) => latest.current.onMediaPreview?.(media),
+        onDocumentLink: (href) => latest.current.onDocumentLink?.(latest.current.tabId, href),
         captureImagePaste: () => {
           const current = activity.current;
           return () => activity.current === current;
         },
         onImagePaste: (file) =>
-          onImagePasteRef.current?.(tabIdRef.current, file) ??
+          latest.current.onImagePaste?.(latest.current.tabId, file) ??
           Promise.reject(new Error('图片处理不可用')),
       }),
     [],
@@ -107,8 +88,8 @@ function EditorTabInner({
   const editor = loading ? null : (get() ?? null);
 
   useEffect(() => {
-    onRegisterRef.current(tabId, editor);
-    return () => onRegisterRef.current(tabId, null);
+    latest.current.onRegister(tabId, editor);
+    return () => latest.current.onRegister(tabId, null);
   }, [editor, tabId]);
 
   useEffect(() => {
@@ -120,13 +101,23 @@ function EditorTabInner({
   useEffect(() => {
     if (!editor || initializedRef.current) return;
     initializedRef.current = true;
-    onUpdateRef.current(tabId, getCurrentState(editor, initialContentRef.current), true);
+    latest.current.onUpdate(tabId, getCurrentState(editor, initialContentRef.current), true);
+    const view = editor.action((ctx) => ctx.get(editorViewCtx));
+    view.dom.setAttribute('aria-label', '文档正文');
+    if (
+      latest.current.isNew &&
+      latest.current.active &&
+      !latest.current.sourceMode &&
+      !document.activeElement?.closest('input, textarea, select, [role="dialog"], .recent-menu')
+    )
+      view.focus();
   }, [editor, tabId]);
 
   return (
     <div
       className={`editor-tab${active ? ' active' : ''}`}
       data-active={active ? '1' : '0'}
+      data-ready={Boolean(editor)}
       {...{ inert: !active || sourceMode ? '' : undefined }}
       aria-hidden={!active || sourceMode ? true : undefined}
     >

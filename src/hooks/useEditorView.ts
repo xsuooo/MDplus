@@ -1,24 +1,12 @@
 import type { Editor } from '@milkdown/kit/core';
-import { editorViewCtx } from '@milkdown/kit/core';
-import { TextSelection } from '@milkdown/prose/state';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { IMAGE_PREPARATION_MS, TAB_RENDER_MS } from '../config/constants';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { TAB_RENDER_MS } from '../config/constants';
 import { showMessage } from '../lib/dialog';
 import { needsDocumentProtection } from '../lib/documentProtection';
-import { redo, undo } from '../lib/editor';
+import { redo, undo } from '../lib/editorCommands';
 import { flushEditorUpdate } from '../lib/editorUpdates';
 import {
-  BODY_FONTS,
-  CODE_FONTS,
-  readBodyFont,
-  readCodeFont,
-  writeBodyFont,
-  writeCodeFont,
-  type BodyFont,
-  type CodeFont,
-} from '../lib/editorFont';
-import {
-  extractSourceOutline,
+  onUserInput,
   renderedPlace,
   restoreRendered,
   restoreSource,
@@ -27,28 +15,22 @@ import {
   sourcePlace,
   toRendered,
   toSource,
-  type Ast,
-  type RenderedPlace,
-  type SourcePlace,
-} from '../lib/editorPosition';
-import { measureSourceText } from '../lib/sourcePosition';
-import { readEditorWidth, writeEditorWidth, type EditorWidth } from '../lib/editorWidth';
+} from '../lib/position/editorPosition';
 import { errorMessage } from '../lib/errors';
 import { saveImage, settleImageInsertion } from '../lib/imageOps';
-import { refreshMermaidTheme } from '../lib/mermaid';
 import { protectPastedImage } from '../lib/recovery';
 import { computeStats } from '../lib/stats';
-import type { EditorUpdate, OutlineItem } from '../lib/types';
+import type { EditorUpdate } from '../lib/types';
 
-import type { DocumentSession } from './useDocumentSession';
+import type { Workspace } from './useWorkspace';
 import type { RecoveryController } from './useRecovery';
 
+/** Editor content flow: edits into the mirror, rich/source switching and cursor position restore. */
 export function useEditorView(
-  session: DocumentSession,
+  workspace: Workspace,
   recovery: RecoveryController,
   scheduleAutoSave: (id: string) => void,
   changeSourcePreference: (source: boolean) => void,
-  outlineOpen: boolean,
 ) {
   const {
     setTabs,
@@ -56,100 +38,20 @@ export function useEditorView(
     sourceMode,
     setSourceMode,
     setSearchOpen,
-    editorRegistry,
-    tabMirror,
+    tabRuntime,
+    runtimeOf,
     tabsRef,
-    contentGenerations,
-    saveGenerations,
-    tabRenderTimers,
+    tabEpoch,
     currentView,
-    sourceRegistry,
-    positions,
     positionVersion,
-    enteringSource,
     syncEditor,
     rememberActive,
     resolveContent,
-  } = session;
-  const { prepareCurrentImages, protectDraft, cleanRecovery } = recovery;
-  const [codeFont, setCodeFont] = useState(readCodeFont);
-  const [bodyFont, setBodyFont] = useState(readBodyFont);
-  const [editorWidth, setEditorWidth] = useState(readEditorWidth);
-  // Worker inputs follow committed state; discarded renders must not consume newer mirror content.
-  const sourceMarkdown = session.activeTab?.markdown ?? '';
-  const [sourceOutline, setSourceOutline] = useState<{
-    id: string;
-    markdown: string;
-    items: OutlineItem[];
-    error: boolean;
-  } | null>(null);
-  const sourceEditor = activeId ? editorRegistry.current[activeId] : null;
-  useEffect(() => {
-    if (!outlineOpen || !sourceMode || !activeId || !sourceEditor) return;
-    let worker: Worker | undefined;
-    const fail = (error: unknown) => {
-      worker?.terminate();
-      console.warn('源码目录读取失败', error);
-      setSourceOutline({ id: activeId, markdown: sourceMarkdown, items: [], error: true });
-    };
-    const timer = setTimeout(() => {
-      try {
-        worker = new Worker(new URL('../lib/sourceOutline.worker.ts', import.meta.url), {
-          type: 'module',
-        });
-        worker.onmessage = (event: MessageEvent<Ast>) => {
-          worker?.terminate();
-          try {
-            setSourceOutline({
-              id: activeId,
-              markdown: sourceMarkdown,
-              items: extractSourceOutline(sourceEditor, sourceMarkdown, event.data),
-              error: false,
-            });
-          } catch (error) {
-            fail(error);
-          }
-        };
-        worker.onerror = (event) => {
-          event.preventDefault();
-          fail(event.message);
-        };
-        worker.postMessage(sourceMarkdown);
-      } catch (error) {
-        fail(error);
-      }
-    }, IMAGE_PREPARATION_MS);
-    return () => {
-      clearTimeout(timer);
-      worker?.terminate();
-    };
-  }, [outlineOpen, sourceMode, activeId, sourceMarkdown, sourceEditor]);
-  const currentSourceOutline =
-    sourceOutline?.id === activeId && sourceOutline.markdown === sourceMarkdown
-      ? sourceOutline
-      : null;
-  const outlineItems = sourceMode
-    ? (currentSourceOutline?.items ?? [])
-    : activeId
-      ? (tabMirror.current[activeId]?.outline ?? [])
-      : [];
-  const outlineStatus =
-    sourceMode && outlineOpen && activeId
-      ? currentSourceOutline
-        ? currentSourceOutline.error
-          ? ('error' as const)
-          : undefined
-        : ('loading' as const)
-      : undefined;
-  useEffect(() => {
-    void refreshMermaidTheme();
-  }, [bodyFont]);
+  } = workspace;
+  const tabRenderTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const enteringSource = useRef(false);
+  const { prepareCurrentImages, saveRecoverySnapshot, deleteRecoverySnapshot } = recovery;
   const editorAreaRef = useRef<HTMLElement | null>(null);
-  const fontPosition = useRef<{
-    id: string;
-    source?: SourcePlace;
-    rendered?: RenderedPlace;
-  } | null>(null);
   const sessionRestoreCleanups = useRef<Record<string, () => void>>({});
   useEffect(
     () => () => {
@@ -160,13 +62,13 @@ export function useEditorView(
   const restoreSessionPosition = useCallback(
     (id: string) => {
       if (currentView.current.activeId !== id) return;
-      const saved = positions.current[id];
+      const saved = tabRuntime.current[id]?.position;
       const pending = saved?.pendingSessionPlace;
       if (!pending) return;
-      const input = sourceRegistry.current[id];
-      const editor = editorRegistry.current[id];
+      const input = tabRuntime.current[id]?.sourceInput;
+      const editor = tabRuntime.current[id]?.editor;
       const markdown =
-        tabMirror.current[id]?.markdown ??
+        tabRuntime.current[id]?.mirror?.markdown ??
         tabsRef.current.find((tab) => tab.id === id)?.markdown ??
         '';
       if (currentView.current.sourceMode) {
@@ -182,16 +84,16 @@ export function useEditorView(
       delete saved.pendingSessionPlace;
       sessionRestoreCleanups.current[id]?.();
       const source = currentView.current.sourceMode;
-      const generation = contentGenerations.current[id] ?? 0;
+      const generation = tabRuntime.current[id]?.contentVersion ?? 0;
       let cancelled = false;
       let frame: number | undefined;
       let remaining = 2;
+      let stopListening = () => {};
       const cancel = () => {
         if (cancelled) return;
         cancelled = true;
         if (frame !== undefined) cancelAnimationFrame(frame);
-        for (const event of ['wheel', 'keydown', 'pointerdown', 'input'])
-          window.removeEventListener(event, cancel, true);
+        stopListening();
         if (sessionRestoreCleanups.current[id] === cancel)
           delete sessionRestoreCleanups.current[id];
       };
@@ -200,12 +102,12 @@ export function useEditorView(
           !cancelled &&
           currentView.current.activeId === id &&
           currentView.current.sourceMode === source &&
-          (contentGenerations.current[id] ?? 0) === generation
+          (tabRuntime.current[id]?.contentVersion ?? 0) === generation
         ) {
           if (source && input?.isConnected) {
             restoreSessionSource(input, pending);
             saved.source = sourcePlace(input);
-          } else if (editor && editorRegistry.current[id] === editor) {
+          } else if (editor && tabRuntime.current[id]?.editor === editor) {
             restoreSessionRendered(editor, markdown, pending);
             saved.rendered = renderedPlace(editor);
           }
@@ -213,8 +115,7 @@ export function useEditorView(
         if (--remaining === 0) cancel();
       };
       sessionRestoreCleanups.current[id] = cancel;
-      for (const event of ['wheel', 'keydown', 'pointerdown', 'input'])
-        window.addEventListener(event, cancel, true);
+      stopListening = onUserInput(cancel);
       // The first restore works even in a hidden WebView; these bounded repeats
       // account for the first visible layout and bundled-font metrics settling.
       if (typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(settle);
@@ -223,114 +124,16 @@ export function useEditorView(
         if (--remaining === 0) cancel();
       });
     },
-    [
-      contentGenerations,
-      currentView,
-      editorRegistry,
-      positions,
-      sourceRegistry,
-      tabMirror,
-      tabsRef,
-    ],
+    [tabRuntime, currentView, tabsRef],
   );
-  const captureFontPosition = useCallback(() => {
-    rememberActive();
-    const { activeId: id, sourceMode: source } = currentView.current;
-    if (id) {
-      const saved = positions.current[id];
-      fontPosition.current = {
-        id,
-        source: source ? saved?.source : undefined,
-        rendered: source ? undefined : saved?.rendered,
-      };
-    }
-  }, [currentView, positions, rememberActive]);
-  const changeBodyFont = useCallback(
-    (font: BodyFont) => {
-      if (font === bodyFont) return;
-      captureFontPosition();
-      setBodyFont(font);
-    },
-    [bodyFont, captureFontPosition],
-  );
-  const changeCodeFont = useCallback(
-    (font: CodeFont) => {
-      if (font === codeFont) return;
-      captureFontPosition();
-      setCodeFont(font);
-    },
-    [codeFont, captureFontPosition],
-  );
-  const changeEditorWidth = useCallback(
-    (width: EditorWidth) => {
-      if (width === editorWidth) return;
-      captureFontPosition();
-      setEditorWidth(width);
-    },
-    [editorWidth, captureFontPosition],
-  );
-
-  useLayoutEffect(() => {
-    const body = BODY_FONTS.find((font) => font.id === bodyFont)!;
-    const code = CODE_FONTS.find((font) => font.id === codeFont)!;
-    // Dialogs, drag overlays and the error fallback share these document-wide roles.
-    const style = document.documentElement.style;
-    style.setProperty('--font-body', `${body.family}, var(--font-sans)`);
-    style.setProperty('--body-strong-weight', String(body.strongWeight));
-    style.setProperty('--font-code', `${code.family}, var(--font-mono)`);
-  }, [bodyFont, codeFont]);
-
-  useLayoutEffect(() => {
-    const saved = fontPosition.current;
-    fontPosition.current = null;
-    if (!saved || saved.id !== activeId) return;
-    const restore = () => {
-      const input = sourceRegistry.current[saved.id];
-      const editor = editorRegistry.current[saved.id];
-      if (input && saved.source) restoreSource(input, saved.source);
-      if (editor && saved.rendered) restoreRendered(editor, saved.rendered);
-    };
-    restore();
-    let cancelled = false;
-    const cancel = (event: Event) => {
-      const target = event.target;
-      // Radio selection emits input after React installs this effect; it is not a document edit.
-      if (
-        event.type === 'input' &&
-        target instanceof HTMLInputElement &&
-        target.type === 'radio' &&
-        target.name === 'code-font'
-      )
-        return;
-      cancelled = true;
-    };
-    for (const event of ['wheel', 'keydown', 'pointerdown', 'input'])
-      window.addEventListener(event, cancel, true);
-    const body = BODY_FONTS.find((font) => font.id === bodyFont)!;
-    const families = [
-      body.family,
-      ...CODE_FONTS.find((font) => font.id === codeFont)!.family.split(', '),
-    ];
-    void Promise.allSettled([
-      ...families.map((family) => document.fonts.load(`400 16px ${family}`, '中文 Mixed')),
-      document.fonts.load(`${body.strongWeight} 16px ${body.family}`, '中文 Bold'),
-    ]).then(() => {
-      if (!cancelled) restore();
-    });
-    return () => {
-      cancelled = true;
-      for (const event of ['wheel', 'keydown', 'pointerdown', 'input'])
-        window.removeEventListener(event, cancel, true);
-    };
-  }, [bodyFont, codeFont, editorWidth, activeId, sourceMode, sourceRegistry, editorRegistry]);
 
   useLayoutEffect(() => {
     if (!activeId) return;
-    const input = sourceRegistry.current[activeId];
-    const editor = editorRegistry.current[activeId];
-    const saved = (positions.current[activeId] ??= {});
+    const input = tabRuntime.current[activeId]?.sourceInput;
+    const editor = tabRuntime.current[activeId]?.editor;
+    const saved = (runtimeOf(activeId).position ??= {});
     const markdown =
-      tabMirror.current[activeId]?.markdown ??
+      tabRuntime.current[activeId]?.mirror?.markdown ??
       tabsRef.current.find((tab) => tab.id === activeId)?.markdown ??
       '';
     if (saved.pendingSessionPlace) {
@@ -374,26 +177,14 @@ export function useEditorView(
   }, [
     activeId,
     currentView,
-    editorRegistry,
-    enteringSource,
-    positions,
+    tabRuntime,
+    runtimeOf,
     positionVersion,
     restoreSessionPosition,
     sourceMode,
-    sourceRegistry,
     syncEditor,
-    tabMirror,
     tabsRef,
   ]);
-  useEffect(() => {
-    writeCodeFont(codeFont);
-  }, [codeFont]);
-  useEffect(() => {
-    writeBodyFont(bodyFont);
-  }, [bodyFont]);
-  useEffect(() => {
-    writeEditorWidth(editorWidth);
-  }, [editorWidth]);
 
   /* ---------- 编辑器更新回传 ---------- */
   // dirty 和 generation 即时更新，Markdown、统计和大纲按 120ms 合并。
@@ -413,14 +204,14 @@ export function useEditorView(
             tabsRef.current = tabsRef.current.map((candidate) =>
               candidate.id === id ? { ...candidate, stats } : candidate,
             );
-            const mirror = tabMirror.current[id];
-            if (mirror) tabMirror.current[id] = { ...mirror, stats };
+            const mirror = tabRuntime.current[id]?.mirror;
+            if (mirror) runtimeOf(id).mirror = { ...mirror, stats };
           }
         }
         setTabs([...tabsRef.current]);
       }, TAB_RENDER_MS);
     },
-    [setTabs, tabMirror, tabRenderTimers, tabsRef],
+    [setTabs, tabRuntime, runtimeOf, tabsRef],
   );
   // 卸载后定时器不能再触发 setTabs。同时删除条目，StrictMode 重放清理后才能重新排入。
   useEffect(() => {
@@ -431,29 +222,50 @@ export function useEditorView(
         delete timers[id];
       }
     };
-  }, [tabRenderTimers]);
+  }, []);
+
+  /** What every content edit owes: image references, autosave, recovery snapshot, repaint. */
+  const afterEdit = useCallback(
+    (id: string, dirty: boolean, autosave: boolean, refreshStats = false) => {
+      void prepareCurrentImages(id, true).catch((error) => console.warn('图片引用准备失败', error));
+      if (autosave) scheduleAutoSave(id);
+      const changed = tabsRef.current.find((tab) => tab.id === id);
+      if (changed && (dirty || changed.isNew || changed.preserveLocal))
+        saveRecoverySnapshot(changed);
+      else if (changed) void deleteRecoverySnapshot(id);
+      scheduleTabRender(id, refreshStats);
+    },
+    [
+      tabsRef,
+      prepareCurrentImages,
+      scheduleAutoSave,
+      saveRecoverySnapshot,
+      deleteRecoverySnapshot,
+      scheduleTabRender,
+    ],
+  );
 
   const handleEditorActivity = useCallback(
     (id: string, activity: Pick<EditorUpdate, 'canUndo' | 'canRedo'>) => {
       const tab = tabsRef.current.find((candidate) => candidate.id === id);
       if (!tab) return;
-      contentGenerations.current[id] = (contentGenerations.current[id] ?? 0) + 1;
-      const mirror = tabMirror.current[id];
-      if (mirror) tabMirror.current[id] = { ...mirror, ...activity };
+      runtimeOf(id).contentVersion = (tabRuntime.current[id]?.contentVersion ?? 0) + 1;
+      const mirror = tabRuntime.current[id]?.mirror;
+      if (mirror) runtimeOf(id).mirror = { ...mirror, ...activity };
       tabsRef.current = tabsRef.current.map((candidate) =>
         candidate.id === id ? { ...candidate, dirty: true } : candidate,
       );
       scheduleAutoSave(id);
       scheduleTabRender(id);
     },
-    [contentGenerations, scheduleAutoSave, scheduleTabRender, tabMirror, tabsRef],
+    [tabRuntime, runtimeOf, scheduleAutoSave, scheduleTabRender, tabsRef],
   );
 
   const handleTabUpdate = useCallback(
     (id: string, update: EditorUpdate, isInitial = false, coalesced = false) => {
       const prev = tabsRef.current.find((t) => t.id === id);
-      const generation = contentGenerations.current[id] ?? 0;
-      const latest = tabMirror.current[id]?.markdown;
+      const generation = tabRuntime.current[id]?.contentVersion ?? 0;
+      const latest = tabRuntime.current[id]?.mirror?.markdown;
       // Save As can rewrite image URLs before registration without a user edit.
       // Compare the mirror with the fixed creation source, not its serialization.
       if (
@@ -474,11 +286,11 @@ export function useEditorView(
             stats: markdown === update.markdown ? update.stats : computeStats(markdown),
           }
         : update;
-      tabMirror.current[id] = currentUpdate;
+      runtimeOf(id).mirror = currentUpdate;
       if (isInitial) {
-        contentGenerations.current[id] ??= 0;
+        runtimeOf(id).contentVersion ??= 0;
       } else if (!coalesced) {
-        contentGenerations.current[id] = (contentGenerations.current[id] ?? 0) + 1;
+        runtimeOf(id).contentVersion = (tabRuntime.current[id]?.contentVersion ?? 0) + 1;
       }
       // 以「最近一次保存成功的内容」为基线判定 dirty,避免编辑又回到打开时内容后误判为已保存
       const dirty = isInitial
@@ -491,48 +303,40 @@ export function useEditorView(
       );
       if (isInitial) {
         const tab = tabsRef.current.find((tab) => tab.id === id);
-        if (tab && needsDocumentProtection(tab)) protectDraft(tab);
+        if (tab && needsDocumentProtection(tab)) saveRecoverySnapshot(tab);
         setTabs([...tabsRef.current]);
         return;
       }
-      void prepareCurrentImages(id, true).catch((error) => console.warn('图片引用准备失败', error));
-      if (dirty && !coalesced) scheduleAutoSave(id);
-      const changed = tabsRef.current.find((tab) => tab.id === id);
-      if (changed && (dirty || changed.isNew || changed.preserveLocal)) protectDraft(changed);
-      else if (changed) void cleanRecovery(id);
-      scheduleTabRender(id);
+      afterEdit(id, dirty, dirty && !coalesced);
     },
     [
-      contentGenerations,
+      tabRuntime,
+      runtimeOf,
       tabsRef,
-      tabMirror,
-      prepareCurrentImages,
-      scheduleAutoSave,
-      protectDraft,
-      cleanRecovery,
+      saveRecoverySnapshot,
       scheduleTabRender,
       syncEditor,
       setTabs,
+      afterEdit,
     ],
   );
 
   const registerEditor = useCallback(
     (id: string, editor: Editor | null) => {
-      editorRegistry.current[id] = editor;
+      runtimeOf(id).editor = editor;
       if (editor) restoreSessionPosition(id);
       else sessionRestoreCleanups.current[id]?.();
     },
-    [editorRegistry, restoreSessionPosition],
+    [runtimeOf, restoreSessionPosition],
   );
 
   /* ---------- 图片粘贴处理 ---------- */
   const handleImagePaste = useCallback(
     async (tabId: string, file: File): Promise<string> => {
       let imagePath: string | undefined;
-      const lifetime = saveGenerations.current[tabId] ?? 0;
+      const lifetime = tabEpoch(tabId);
       const isCurrent = () =>
-        (saveGenerations.current[tabId] ?? 0) === lifetime &&
-        tabsRef.current.some((tab) => tab.id === tabId);
+        tabEpoch(tabId) === lifetime && tabsRef.current.some((tab) => tab.id === tabId);
       try {
         imagePath = await saveImage(file, tabId);
         if (!isCurrent()) {
@@ -552,32 +356,32 @@ export function useEditorView(
         throw err;
       }
     },
-    [saveGenerations, tabsRef],
+    [tabEpoch, tabsRef],
   );
 
   /* ---------- 撤销 / 重做 ---------- */
   const handleUndo = useCallback(() => {
-    const editor = activeId ? editorRegistry.current[activeId] : null;
+    const editor = activeId ? tabRuntime.current[activeId]?.editor : null;
     if (editor) undo(editor);
-  }, [activeId, editorRegistry]);
+  }, [activeId, tabRuntime]);
 
   const handleRedo = useCallback(() => {
-    const editor = activeId ? editorRegistry.current[activeId] : null;
+    const editor = activeId ? tabRuntime.current[activeId]?.editor : null;
     if (editor) redo(editor);
-  }, [activeId, editorRegistry]);
+  }, [activeId, tabRuntime]);
 
   /* ---------- 源码模式 ---------- */
   const toggleSourceMode = useCallback(() => {
     const { activeId: id, sourceMode: wasSource } = currentView.current;
-    const pendingEditor = id ? editorRegistry.current[id] : null;
+    const pendingEditor = id ? tabRuntime.current[id]?.editor : null;
     if (pendingEditor) flushEditorUpdate(pendingEditor);
     rememberActive();
     if (id && wasSource) {
       const tab = tabsRef.current.find((tab) => tab.id === id);
-      const input = sourceRegistry.current[id];
-      const editor = editorRegistry.current[id];
-      const markdown = tabMirror.current[id]?.markdown ?? tab?.markdown ?? '';
-      const saved = (positions.current[id] ??= {});
+      const input = tabRuntime.current[id]?.sourceInput;
+      const editor = tabRuntime.current[id]?.editor;
+      const markdown = tabRuntime.current[id]?.mirror?.markdown ?? tab?.markdown ?? '';
+      const saved = (runtimeOf(id).position ??= {});
       if (
         !editor ||
         saved.exchange?.markdown !== markdown ||
@@ -593,7 +397,7 @@ export function useEditorView(
       // Rebuild the preparation/recovery barrier against the preserved source.
       const current = tabsRef.current.find((candidate) => candidate.id === id);
       if (current && needsDocumentProtection(current, resolveContent(current)))
-        protectDraft(current);
+        saveRecoverySnapshot(current);
     } else {
       enteringSource.current = true;
       setSearchOpen(false);
@@ -606,14 +410,11 @@ export function useEditorView(
     setSourceMode,
     changeSourcePreference,
     tabsRef,
-    sourceRegistry,
-    editorRegistry,
-    tabMirror,
+    tabRuntime,
+    runtimeOf,
     syncEditor,
     resolveContent,
-    protectDraft,
-    positions,
-    enteringSource,
+    saveRecoverySnapshot,
     setSearchOpen,
   ]);
 
@@ -621,11 +422,12 @@ export function useEditorView(
     (id: string, text: string) => {
       const activeId = id;
       if (activeId) {
-        contentGenerations.current[activeId] = (contentGenerations.current[activeId] ?? 0) + 1;
+        runtimeOf(activeId).contentVersion =
+          (tabRuntime.current[activeId]?.contentVersion ?? 0) + 1;
         const prev = tabsRef.current.find((t) => t.id === activeId);
         const dirty = prev ? text !== prev.savedContent : true;
-        tabMirror.current[activeId] = {
-          ...(tabMirror.current[activeId] ?? {
+        runtimeOf(activeId).mirror = {
+          ...(tabRuntime.current[activeId]?.mirror ?? {
             markdown: text,
             outline: [],
             stats: { chars: 0, words: 0, lines: 1 },
@@ -637,92 +439,14 @@ export function useEditorView(
         tabsRef.current = tabsRef.current.map((t) =>
           t.id === activeId ? { ...t, markdown: text, dirty } : t,
         );
-        void prepareCurrentImages(activeId, true).catch((error) =>
-          console.warn('图片引用准备失败', error),
-        );
-        if (dirty) scheduleAutoSave(activeId);
-        const changed = tabsRef.current.find((tab) => tab.id === activeId);
-        if (changed && (dirty || changed.isNew || changed.preserveLocal)) protectDraft(changed);
-        else if (changed) void cleanRecovery(activeId);
-        scheduleTabRender(activeId, true);
+        afterEdit(activeId, dirty, dirty, true);
       }
     },
-    [
-      contentGenerations,
-      tabsRef,
-      tabMirror,
-      prepareCurrentImages,
-      scheduleAutoSave,
-      protectDraft,
-      cleanRecovery,
-      scheduleTabRender,
-    ],
-  );
-
-  /* ---------- 大纲跳转 ---------- */
-  const jumpToOutline = useCallback(
-    (pos: number) => {
-      const { activeId: id, sourceMode: source } = currentView.current;
-      if (source) {
-        const input = id ? sourceRegistry.current[id] : null;
-        if (!input?.isConnected || pos < 0 || pos > input.value.length) return;
-        const top = measureSourceText(input, input.value, (at) => Math.max(0, at(pos) - 24));
-        input.focus({ preventScroll: true });
-        input.setSelectionRange(pos, pos);
-        input.scrollTo({
-          top,
-          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-            ? 'instant'
-            : 'smooth',
-        });
-        return;
-      }
-      const editor = id ? editorRegistry.current[id] : null;
-      if (!editor) return;
-      editor.action((ctx) => {
-        const view = ctx.get(editorViewCtx);
-        const target = pos + 1;
-        if (target < 0 || target > view.state.doc.content.size) return;
-        view.dispatch(
-          view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(target))),
-        );
-        view.focus();
-        // Navigate once; normal editing and selection restoration remain instant.
-        requestAnimationFrame(() => {
-          if (
-            currentView.current.activeId !== id ||
-            currentView.current.sourceMode ||
-            editorRegistry.current[id!] !== editor
-          )
-            return;
-          const dom = view.nodeDOM(pos);
-          const scroller = view.dom.closest<HTMLElement>('.milkdown-container');
-          if (dom instanceof HTMLElement && scroller) {
-            scroller.scrollTo({
-              top:
-                scroller.scrollTop +
-                dom.getBoundingClientRect().top -
-                scroller.getBoundingClientRect().top -
-                24,
-              behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-                ? 'instant'
-                : 'smooth',
-            });
-          }
-        });
-      });
-    },
-    [currentView, sourceRegistry, editorRegistry],
+    [tabRuntime, runtimeOf, tabsRef, afterEdit],
   );
 
   return {
     editorAreaRef,
-    bodyFont,
-    codeFont,
-    editorWidth,
-    changeBodyFont,
-    changeCodeFont,
-    changeEditorWidth,
     handleTabUpdate,
     handleEditorActivity,
     registerEditor,
@@ -731,8 +455,5 @@ export function useEditorView(
     handleRedo,
     toggleSourceMode,
     handleSourceChange,
-    jumpToOutline,
-    outlineItems,
-    outlineStatus,
   };
 }

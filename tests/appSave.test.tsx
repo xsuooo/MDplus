@@ -45,9 +45,9 @@ vi.mock('react', async (importOriginal) => {
   };
 });
 // Seed the public session hook instead of relying on App's useState declaration order.
-vi.mock('../src/hooks/useDocumentSession', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/hooks/useDocumentSession')>();
-  return { ...actual, useDocumentSession: () => actual.useDocumentSession([mocks.initialTab!]) };
+vi.mock('../src/hooks/useWorkspace', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/hooks/useWorkspace')>();
+  return { ...actual, useWorkspace: () => actual.useWorkspace([mocks.initialTab!]) };
 });
 vi.mock('../src/hooks/useDocumentClose', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/hooks/useDocumentClose')>();
@@ -97,12 +97,12 @@ vi.mock('../src/components/EditorTab', () => ({
     return null;
   },
 }));
-vi.mock('../src/lib/editor', () => ({
+vi.mock('../src/lib/editorCommands', () => ({
   setMarkdown: mocks.setMarkdown,
   undo: vi.fn(),
   redo: vi.fn(),
 }));
-vi.mock('../src/lib/mermaid', () => ({ refreshMermaidTheme: vi.fn() }));
+vi.mock('../src/lib/mermaidTheme', () => ({ refreshMermaidTheme: vi.fn() }));
 vi.mock('../src/lib/store', () => ({
   getRecentFiles: async () => [],
   pushRecentFile: async () => {},
@@ -155,17 +155,18 @@ async function settle() {
   for (let i = 0; i < 50; i++) await Promise.resolve();
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers();
   vi.clearAllMocks();
   mocks.refs = [];
+  mocks.notify = null;
   mocks.initialTab = {
     id: 'tab',
     title: 'note.md',
     path: 'C:/notes/note.md',
     isNew: false,
     dirty: true,
-    externalMtime: 100,
+    diskMtime: 100,
     externalChanged: false,
     diskRevision: 'rev-100',
     markdown: 'current',
@@ -207,6 +208,12 @@ beforeEach(() => {
   mocks.confirmDialog.mockResolvedValue(false);
   mocks.showMessage.mockResolvedValue(undefined);
   renderToStaticMarkup(<App />);
+  if (!mocks.notify) {
+    // Static rendering hits the fallback on the first import of the editor.
+    await vi.dynamicImportSettled();
+    mocks.refs = [];
+    renderToStaticMarkup(<App />);
+  }
   mocks.close!('tab');
 });
 
@@ -597,7 +604,7 @@ describe('App document revision contract', () => {
     await mocks.toolbar.onSave();
     await settle();
     expect(tabState().diskRevision).toBe('written-bytes');
-    expect(tabState().externalMtime).toBe(123);
+    expect(tabState().diskMtime).toBe(123);
     expect(tabState().savedContent).toBe('current');
   });
 
@@ -747,10 +754,10 @@ describe('App initialization preserves authoritative source', () => {
     expect(tabState().dirty).toBe(true);
     expect(tabState().stats).toEqual(computeStats(raw));
     const mirrorRef = mocks.refs.find((ref) => {
-      const value = (ref.current as Record<string, EditorUpdate> | null)?.tab;
+      const value = (ref.current as Record<string, { mirror?: EditorUpdate }> | null)?.tab?.mirror;
       return value && Array.isArray(value.outline) && typeof value.canUndo === 'boolean';
     });
-    expect((mirrorRef!.current as Record<string, EditorUpdate>).tab).toEqual({
+    expect((mirrorRef!.current as Record<string, { mirror?: EditorUpdate }>).tab.mirror).toEqual({
       ...initial,
       markdown: raw,
       stats: computeStats(raw),

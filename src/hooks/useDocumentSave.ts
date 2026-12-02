@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { confirmDialog, showMessage } from '../lib/dialog';
 import { needsDocumentProtection } from '../lib/documentProtection';
 import { flushEditorUpdate } from '../lib/editorUpdates';
-import { rebaseSourcePlace, renderedPlace } from '../lib/editorPosition';
+import { rebaseSourcePlace, renderedPlace } from '../lib/position/editorPosition';
 import { errorMessage } from '../lib/errors';
 import { basename, documentRevision, pickSaveFile, writeDocument } from '../lib/fileOps';
 import {
@@ -12,14 +12,13 @@ import {
   type ImageMigration,
 } from '../lib/imageOps';
 import { getImageUrls, isRelativeImageUrl } from '../lib/imagePaths';
-import { pathKey } from '../lib/pathIdentity';
-import { displayPath } from '../lib/pathDisplay';
+import { pathKey, displayPath } from '../lib/paths';
 import { computeStats } from '../lib/stats';
 import { getRecentFiles, pushRecentFile } from '../lib/store';
 import type { RecentFile, Tab } from '../lib/types';
 
-import { AUTO_SAVE_DELAY } from '../config/constants';
-import type { DocumentSession } from './useDocumentSession';
+import { AUTO_SAVE_MS } from '../config/constants';
+import type { Workspace } from './useWorkspace';
 import type { RecoveryController } from './useRecovery';
 
 type MigrationWriteState = 'unchanged' | 'committed' | 'unknown';
@@ -59,30 +58,26 @@ async function finishMigration(migration: ImageMigration | undefined, state: Mig
 }
 
 export function useDocumentSave(
-  session: DocumentSession,
+  workspace: Workspace,
   recovery: RecoveryController,
   setRecentFiles: (files: RecentFile[]) => void,
 ) {
   const {
     tabsRef,
-    saveGenerations,
-    saveTimers,
-    saveQueues,
-    contentGenerations,
-    tabMirror,
-    positions,
-    sourceRewrites,
-    editorRegistry,
-    blockedExternalMtime,
-    detectedExternalStates,
+    tabEpoch,
+    invalidateSaves,
+    tabRuntime,
+    runtimeOf,
+    isAutoSavePaused,
+    resumeAutoSave,
     activeId,
     activeTab,
     resolveContent,
     updateTab,
     pauseAutoSave,
     syncEditor,
-  } = session;
-  const { prepareCurrentImages, cleanRecovery, protectDraft } = recovery;
+  } = workspace;
+  const { prepareCurrentImages, deleteRecoverySnapshot, saveRecoverySnapshot } = recovery;
   const [savingId, setSavingId] = useState<string | null>(null);
   /* ---------- 保存 ---------- */
   /**
@@ -95,8 +90,8 @@ export function useDocumentSave(
     (tabId: string, migratedContent: string, originalContent: string): void => {
       if (migratedContent === originalContent) return;
       syncEditor(tabId, migratedContent, false);
-      const saved = positions.current[tabId];
-      const references = sourceRewrites.current[tabId] ?? [];
+      const saved = tabRuntime.current[tabId]?.position;
+      const references = tabRuntime.current[tabId]?.sourceRewrites ?? [];
       if (saved?.source) {
         saved.source = rebaseSourcePlace(
           saved.source,
@@ -114,11 +109,11 @@ export function useDocumentSave(
           references,
         );
         exchange.markdown = migratedContent;
-        const editor = editorRegistry.current[tabId];
+        const editor = tabRuntime.current[tabId]?.editor;
         if (editor) exchange.rendered.doc = renderedPlace(editor).doc;
       }
-      tabMirror.current[tabId] = {
-        ...(tabMirror.current[tabId] ?? {
+      runtimeOf(tabId).mirror = {
+        ...(tabRuntime.current[tabId]?.mirror ?? {
           markdown: migratedContent,
           outline: [],
           stats: computeStats(migratedContent),
@@ -129,13 +124,46 @@ export function useDocumentSave(
         stats: computeStats(migratedContent),
       };
     },
-    [editorRegistry, positions, sourceRewrites, syncEditor, tabMirror],
+    [tabRuntime, runtimeOf, syncEditor],
+  );
+
+  /** The written text is still what the editor shows: adopt the migrated image paths everywhere. */
+  const adoptMigration = useCallback(
+    (id: string, migration: ImageMigration, original: string) => {
+      commitImageMigration(migration);
+      runtimeOf(id).sourceRewrites = [
+        ...(migration.historyReferences ?? []),
+        ...(migration.references ?? []),
+      ];
+      applyMigratedContent(id, migration.markdown, original);
+    },
+    [runtimeOf, applyMigratedContent],
+  );
+
+  /** After a clean write the old snapshot is obsolete; a tab that still needs protection gets a new one. */
+  const refreshSnapshotAfterSave = useCallback(
+    async (id: string) => {
+      await deleteRecoverySnapshot(id);
+      const latest = tabsRef.current.find((item) => item.id === id);
+      if (latest && needsDocumentProtection(latest, resolveContent(latest)))
+        saveRecoverySnapshot(latest);
+    },
+    [deleteRecoverySnapshot, tabsRef, resolveContent, saveRecoverySnapshot],
+  );
+
+  const keepUnsaved = useCallback(
+    (id: string) => {
+      updateTab(id, { dirty: true });
+      const latest = tabsRef.current.find((item) => item.id === id);
+      if (latest) saveRecoverySnapshot(latest);
+    },
+    [updateTab, tabsRef, saveRecoverySnapshot],
   );
 
   const handleSaveAsFor = useCallback(
     async (tab: Tab, generation: number, saveCurrent: () => Promise<boolean>): Promise<boolean> => {
       const isCurrentSave = () =>
-        (saveGenerations.current[tab.id] ?? 0) === generation &&
+        tabEpoch(tab.id) === generation &&
         tabsRef.current.some((candidate) => candidate.id === tab.id);
       let migration: ImageMigration | undefined;
       let writeState: MigrationWriteState = 'unchanged';
@@ -174,10 +202,13 @@ export function useDocumentSave(
           return false;
         if (!isCurrentSave()) return false;
         const content = resolveContent(latestBeforeWrite);
-        const contentGeneration = contentGenerations.current[tab.id] ?? 0;
+        const contentGeneration = tabRuntime.current[tab.id]?.contentVersion ?? 0;
         const imagesReady = await prepareCurrentImages(tab.id);
         if (!isCurrentSave()) return false;
-        if (!imagesReady || (contentGenerations.current[tab.id] ?? 0) !== contentGeneration) {
+        if (
+          !imagesReady ||
+          (tabRuntime.current[tab.id]?.contentVersion ?? 0) !== contentGeneration
+        ) {
           await showMessage(
             '图片准备期间文稿已变化，本次另存为已取消。编辑内容仍保留，请重试。',
             'info',
@@ -217,7 +248,7 @@ export function useDocumentSave(
         );
         if (!isCurrentSave()) return false;
         const contentChangedDuringWrite =
-          (contentGenerations.current[tab.id] ?? 0) !== contentGeneration;
+          (tabRuntime.current[tab.id]?.contentVersion ?? 0) !== contentGeneration;
         const latestContent = resolveContent(latestBeforeWrite);
         if (
           contentChangedDuringWrite &&
@@ -225,31 +256,24 @@ export function useDocumentSave(
           getImageUrls(latestContent).some(isRelativeImageUrl)
         ) {
           // The snapshot exists, but adopting its path would rebase a newer draft's relative images.
-          saveGenerations.current[tab.id] = (saveGenerations.current[tab.id] ?? 0) + 1;
-          clearTimeout(saveTimers.current[tab.id]);
-          delete saveTimers.current[tab.id];
-          pauseAutoSave(tab.id, -1);
+          invalidateSaves(tab.id);
+          clearTimeout(tabRuntime.current[tab.id]?.saveTimer);
+          delete tabRuntime.current[tab.id]?.saveTimer;
+          pauseAutoSave(tab.id, null);
           updateTab(tab.id, { dirty: true });
-          protectDraft(tabsRef.current.find((candidate) => candidate.id === tab.id)!);
+          saveRecoverySnapshot(tabsRef.current.find((candidate) => candidate.id === tab.id)!);
           await showMessage(
             `副本已写入「${displayPath(target)}」。保存期间又有含相对图片的新编辑，当前标签仍保留原文件位置和新稿，自动保存已暂停。请重新另存为以保存最新内容。`,
             'info',
           );
           return false;
         }
-        if (!contentChangedDuringWrite) {
-          commitImageMigration(migration);
-          sourceRewrites.current[tab.id] = [
-            ...(migration.historyReferences ?? []),
-            ...(migration.references ?? []),
-          ];
-          applyMigratedContent(tab.id, migratedContent, content);
-        }
+        if (!contentChangedDuringWrite) adoptMigration(tab.id, migration, content);
         updateTab(tab.id, {
           path: receipt.path,
           title: basename(target),
           isNew: false,
-          externalMtime: receipt.mtime,
+          diskMtime: receipt.mtime,
           diskRevision: receipt.revision,
           externalChanged: false,
           preserveLocal: false,
@@ -257,14 +281,8 @@ export function useDocumentSave(
           savedContent: migratedContent,
           dirty: contentChangedDuringWrite ? latestContent !== migratedContent : false,
         });
-        delete blockedExternalMtime.current[tab.id];
-        delete detectedExternalStates.current[tab.id];
-        if (!contentChangedDuringWrite) {
-          await cleanRecovery(tab.id);
-          const latest = tabsRef.current.find((item) => item.id === tab.id);
-          if (latest && needsDocumentProtection(latest, resolveContent(latest)))
-            protectDraft(latest);
-        }
+        resumeAutoSave(tab.id);
+        if (!contentChangedDuringWrite) await refreshSnapshotAfterSave(tab.id);
         try {
           await pushRecentFile(receipt.path, basename(receipt.path), selected);
           setRecentFiles(await getRecentFiles());
@@ -275,9 +293,7 @@ export function useDocumentSave(
       } catch (err) {
         if (!isCurrentSave()) return false;
         console.error('另存为失败', err);
-        updateTab(tab.id, { dirty: true });
-        const latest = tabsRef.current.find((item) => item.id === tab.id);
-        if (latest) protectDraft(latest);
+        keepUnsaved(tab.id);
         await showMessage(`另存为失败:${errorMessage(err)}`, 'error');
         return false;
       } finally {
@@ -285,43 +301,40 @@ export function useDocumentSave(
       }
     },
     [
-      saveGenerations,
+      tabEpoch,
       tabsRef,
       resolveContent,
-      contentGenerations,
+      tabRuntime,
       prepareCurrentImages,
+      adoptMigration,
       updateTab,
-      blockedExternalMtime,
-      detectedExternalStates,
-      setRecentFiles,
-      saveTimers,
+      resumeAutoSave,
+      refreshSnapshotAfterSave,
+      invalidateSaves,
       pauseAutoSave,
-      protectDraft,
-      sourceRewrites,
-      applyMigratedContent,
-      cleanRecovery,
+      saveRecoverySnapshot,
+      setRecentFiles,
+      keepUnsaved,
     ],
   );
 
   const performSave = useCallback(
     async (
       id: string,
-      manual = false,
-      generation = saveGenerations.current[id] ?? 0,
-      saveAs = false,
+      generation: number,
+      { manual = false, saveAs = false } = {},
     ): Promise<boolean> => {
       const isCurrentSave = () =>
-        (saveGenerations.current[id] ?? 0) === generation &&
-        tabsRef.current.some((tab) => tab.id === id);
+        tabEpoch(id) === generation && tabsRef.current.some((tab) => tab.id === id);
 
       if (!isCurrentSave()) return false;
-      const editor = editorRegistry.current[id];
+      const editor = tabRuntime.current[id]?.editor;
       if (editor) flushEditorUpdate(editor);
       const tab = tabsRef.current.find((candidate) => candidate.id === id);
-      if (!tab || (!manual && id in blockedExternalMtime.current)) return false;
+      if (!tab || (!manual && isAutoSavePaused(id))) return false;
       if (saveAs || !tab.path) {
         return manual
-          ? handleSaveAsFor(tab, generation, () => performSave(id, true, generation))
+          ? handleSaveAsFor(tab, generation, () => performSave(id, generation, { manual: true }))
           : false;
       }
 
@@ -330,13 +343,12 @@ export function useDocumentSave(
       try {
         const disk = await documentRevision(tab.path);
         const diskMtime = disk.mtime ?? 0;
-        const blockedMtime = blockedExternalMtime.current[id];
-        const hasBlockedExternalChange =
-          blockedMtime !== undefined && blockedMtime >= 0 && diskMtime === blockedMtime;
+        const blockedMtime = tabRuntime.current[id]?.disk?.pausedMtime;
+        const hasBlockedExternalChange = diskMtime === blockedMtime;
         const hasExternalConflict = disk.revision !== tab.diskRevision || hasBlockedExternalChange;
         if (hasExternalConflict) {
           if (!manual) {
-            if (blockedExternalMtime.current[id] !== diskMtime) {
+            if (tabRuntime.current[id]?.disk?.pausedMtime !== diskMtime) {
               pauseAutoSave(id, diskMtime);
               await showMessage(
                 `「${tab.title}」的磁盘版本已变化，自动保存已暂停。请点击工具栏「保存」确认，或另存为保留两份。`,
@@ -356,10 +368,10 @@ export function useDocumentSave(
 
         if (!isCurrentSave()) return false;
         const rawContent = resolveContent(tab);
-        const contentGeneration = contentGenerations.current[id] ?? 0;
+        const contentGeneration = tabRuntime.current[id]?.contentVersion ?? 0;
         const imagesReady = await prepareCurrentImages(id);
         if (!isCurrentSave()) return false;
-        if (!imagesReady || (contentGenerations.current[id] ?? 0) !== contentGeneration) {
+        if (!imagesReady || (tabRuntime.current[id]?.contentVersion ?? 0) !== contentGeneration) {
           if (manual)
             await showMessage(
               '图片准备期间文稿已变化，本次保存已取消。编辑内容仍保留，请重试。',
@@ -386,43 +398,28 @@ export function useDocumentSave(
         });
         if (!isCurrentSave()) return false;
         const contentChangedDuringWrite =
-          (contentGenerations.current[id] ?? 0) !== contentGeneration;
-        if (!contentChangedDuringWrite) {
-          commitImageMigration(migration);
-          sourceRewrites.current[id] = [
-            ...(migration.historyReferences ?? []),
-            ...(migration.references ?? []),
-          ];
-          applyMigratedContent(id, content, rawContent);
-        }
+          (tabRuntime.current[id]?.contentVersion ?? 0) !== contentGeneration;
+        if (!contentChangedDuringWrite) adoptMigration(id, migration, rawContent);
         const latest = contentChangedDuringWrite
-          ? (tabMirror.current[id]?.markdown ?? rawContent)
+          ? (tabRuntime.current[id]?.mirror?.markdown ?? rawContent)
           : content;
         updateTab(id, {
           dirty: latest !== content,
           markdown: latest,
-          externalMtime: receipt.mtime,
+          diskMtime: receipt.mtime,
           diskRevision: receipt.revision,
           externalChanged: false,
           preserveLocal: false,
           savedContent: content,
         });
-        delete blockedExternalMtime.current[id];
-        delete detectedExternalStates.current[id];
-        if (!contentChangedDuringWrite) {
-          await cleanRecovery(id);
-          const current = tabsRef.current.find((item) => item.id === id);
-          if (current && needsDocumentProtection(current, resolveContent(current)))
-            protectDraft(current);
-        }
+        resumeAutoSave(id);
+        if (!contentChangedDuringWrite) await refreshSnapshotAfterSave(id);
         return true;
       } catch (err) {
         if (!isCurrentSave()) return false;
         console.error('保存失败', err);
-        pauseAutoSave(id, -1);
-        updateTab(id, { dirty: true });
-        const latest = tabsRef.current.find((item) => item.id === id);
-        if (latest) protectDraft(latest);
+        pauseAutoSave(id, null);
+        keepUnsaved(id);
         await showMessage(`保存失败:${errorMessage(err)}`, 'error');
         return false;
       } finally {
@@ -430,65 +427,63 @@ export function useDocumentSave(
       }
     },
     [
-      saveGenerations,
-      editorRegistry,
+      tabRuntime,
       tabsRef,
-      blockedExternalMtime,
+      isAutoSavePaused,
+      tabEpoch,
       handleSaveAsFor,
       resolveContent,
-      contentGenerations,
       prepareCurrentImages,
-      tabMirror,
+      adoptMigration,
       updateTab,
-      detectedExternalStates,
+      resumeAutoSave,
+      refreshSnapshotAfterSave,
       pauseAutoSave,
-      sourceRewrites,
-      applyMigratedContent,
-      cleanRecovery,
-      protectDraft,
+      keepUnsaved,
     ],
   );
 
   const doSave = useCallback(
-    (id: string, manual = false, saveAs = false): Promise<boolean> => {
-      const timer = saveTimers.current[id];
+    (id: string, { manual = false, saveAs = false } = {}): Promise<boolean> => {
+      const timer = tabRuntime.current[id]?.saveTimer;
       if (timer) clearTimeout(timer);
-      delete saveTimers.current[id];
-      const previous = saveQueues.current[id] ?? Promise.resolve(true);
-      const generation = saveGenerations.current[id] ?? 0;
+      delete tabRuntime.current[id]?.saveTimer;
+      const previous = tabRuntime.current[id]?.saveQueue ?? Promise.resolve(true);
+      const generation = tabEpoch(id);
       setSavingId(id);
       const next = previous
         .catch(() => false)
-        .then(() => performSave(id, manual, generation, saveAs));
-      saveQueues.current[id] = next;
+        .then(() => performSave(id, generation, { manual, saveAs }));
+      runtimeOf(id).saveQueue = next;
       const finish = () => {
-        if (saveQueues.current[id] === next) {
-          delete saveQueues.current[id];
+        const queue = tabRuntime.current[id]?.saveQueue;
+        if (queue === next || queue === undefined) {
+          delete tabRuntime.current[id]?.saveQueue;
           setSavingId((current) => (current === id ? null : current));
         }
       };
       void next.then(finish, finish);
       return next;
     },
-    [performSave, saveGenerations, saveQueues, saveTimers],
+    [performSave, tabEpoch, tabRuntime, runtimeOf],
   );
 
   const scheduleAutoSave = useCallback(
     (id: string) => {
-      const timer = saveTimers.current[id];
+      const timer = tabRuntime.current[id]?.saveTimer;
       if (timer) clearTimeout(timer);
-      saveTimers.current[id] = setTimeout(() => void doSave(id), AUTO_SAVE_DELAY);
+      runtimeOf(id).saveTimer = setTimeout(() => void doSave(id), AUTO_SAVE_MS);
     },
-    [doSave, saveTimers],
+    [doSave, tabRuntime, runtimeOf],
   );
 
   const handleSave = useCallback(async () => {
-    if (activeId) await doSave(activeId, true);
+    if (activeId) await doSave(activeId, { manual: true });
   }, [activeId, doSave]);
 
   const handleSaveAs = useCallback(async () => {
     if (!activeTab) return;
-    await doSave(activeTab.id, true, true);
+    await doSave(activeTab.id, { manual: true, saveAs: true });
   }, [activeTab, doSave]);
 
   return { doSave, scheduleAutoSave, handleSave, handleSaveAs, savingId };

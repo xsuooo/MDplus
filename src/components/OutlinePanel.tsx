@@ -106,6 +106,7 @@ export const OutlinePanel = memo(function OutlinePanel({
               <button
                 key={`${item.pos}-${i}`}
                 className="outline-item"
+                data-level={item.level}
                 style={{ paddingLeft: 8 + (item.level - 1) * 12 }}
                 onClick={() => onJump(item.pos)}
                 title={item.text}

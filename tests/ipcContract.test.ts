@@ -35,10 +35,12 @@ describe('IPC allowlist and contract synchronization', () => {
     const source = [
       'lib.rs',
       'safe_files.rs',
+      'image_assets.rs',
       'recovery.rs',
       'settings.rs',
       'image_stash.rs',
       'image_import.rs',
+      'external_link.rs',
     ]
       .map((file) => read(`../src-tauri/src/${file}`))
       .join('\n');

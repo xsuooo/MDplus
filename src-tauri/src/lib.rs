@@ -1,7 +1,10 @@
 // MDPlus - Tauri backend commands
 mod config;
+mod encoding;
+mod external_link;
 #[cfg(test)]
 mod image_asset_tests;
+mod image_assets;
 mod image_data;
 mod image_import;
 mod image_stash;
@@ -20,6 +23,7 @@ use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
 
 use config::{MAX_HTML_EXPORT_BYTES, MAX_IMAGE_FILE_BYTES, MAX_TEXT_FILE_BYTES};
+use encoding::{decode_text, looks_binary};
 
 #[derive(Default)]
 struct StartupFiles(Mutex<Vec<String>>);
@@ -58,61 +62,6 @@ fn take_startup_files(state: State<'_, StartupFiles>) -> Vec<String> {
 #[tauri::command]
 fn take_pending_open_files(state: State<'_, PendingOpenFiles>) -> Vec<String> {
     state.take()
-}
-
-/// 解码文件字节为文本:
-/// 1. 剥离 UTF-8 BOM;
-/// 2. 有效 UTF-8 直接使用;
-/// 3. 带 BOM 的 UTF-16 LE/BE 按对应编码解码;
-/// 4. 其余(常见 GBK/GB2312 编码的中文文件)按 GBK 解码,保留中文内容。
-///
-/// 写回时统一为 UTF-8(见 safe_files::write_document),GBK 文件保存后转码为 UTF-8,内容不再丢失。
-fn decode_text(bytes: &[u8]) -> Result<String, String> {
-    if let Some(data) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return std::str::from_utf8(data)
-            .map(str::to_owned)
-            .map_err(|_| "UTF-8 BOM 文件包含无效字节，已拒绝有损解码".into());
-    }
-    if let Some(data) = bytes.strip_prefix(&[0xFF, 0xFE]) {
-        return decode_utf16(data, true);
-    }
-    if let Some(data) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        return decode_utf16(data, false);
-    }
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return Ok(text.to_owned());
-    }
-    let (decoded, _, had_errors) = encoding_rs::GBK.decode(bytes);
-    if had_errors {
-        return Err("文件包含无法按 UTF-8 或 GBK 解码的字节，已保留原文件".into());
-    }
-    Ok(decoded.into_owned())
-}
-
-/// BOM 确定编码后不回退；残缺字节和非法代理项必须显式失败。
-fn decode_utf16(data: &[u8], little_endian: bool) -> Result<String, String> {
-    let (chunks, remainder) = data.as_chunks::<2>();
-    if !remainder.is_empty() {
-        return Err("UTF-16 文件末尾存在残缺字节，已保留原文件".into());
-    }
-    let units: Vec<u16> = chunks
-        .iter()
-        .map(|chunk| {
-            if little_endian {
-                u16::from_le_bytes(*chunk)
-            } else {
-                u16::from_be_bytes(*chunk)
-            }
-        })
-        .collect();
-    String::from_utf16(&units).map_err(|_| "UTF-16 文件包含非法代理项，已保留原文件".into())
-}
-
-fn looks_binary(bytes: &[u8]) -> bool {
-    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
-        return false;
-    }
-    bytes.iter().take(8192).any(|byte| *byte == 0)
 }
 
 fn create_temp_file(target: &Path) -> io::Result<(File, PathBuf)> {
@@ -315,10 +264,13 @@ fn image_mime(path: &Path, bytes: &[u8]) -> Result<&'static str, String> {
     }
 }
 
-/// Only read supported images inside the directory of the user-opened document.
-#[tauri::command]
-fn read_image_file(doc_path: String, relative_path: String) -> Result<ImageFile, String> {
-    let path = document_image_path(Path::new(&doc_path), Path::new(&relative_path))?;
+/// Only read supported images inside the directory of the user-opened document,
+/// and never more than the image size limit.
+fn read_document_image(
+    doc_path: &Path,
+    relative_path: &Path,
+) -> Result<(PathBuf, &'static str, Vec<u8>), String> {
+    let path = document_image_path(doc_path, relative_path)?;
     let file = File::open(&path).map_err(|e| e.to_string())?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() {
@@ -340,8 +292,15 @@ fn read_image_file(doc_path: String, relative_path: String) -> Result<ImageFile,
             MAX_IMAGE_FILE_BYTES
         ));
     }
+    let mime = image_mime(&path, &data)?;
+    Ok((path, mime, data))
+}
+
+#[tauri::command]
+fn read_image_file(doc_path: String, relative_path: String) -> Result<ImageFile, String> {
+    let (path, mime, data) = read_document_image(Path::new(&doc_path), Path::new(&relative_path))?;
     Ok(ImageFile {
-        mime: image_mime(&path, &data)?,
+        mime,
         path: path.to_string_lossy().into_owned(),
         data_base64: image_data::encode_image(&data),
     })
@@ -493,9 +452,9 @@ pub fn run() {
             safe_files::read_document,
             safe_files::document_revision,
             safe_files::write_document,
-            safe_files::save_image_asset,
-            safe_files::commit_image_assets,
-            safe_files::discard_image_assets,
+            image_assets::save_image_asset,
+            image_assets::commit_image_assets,
+            image_assets::discard_image_assets,
             image_stash::stash_image,
             image_import::import_dropped_image,
             image_stash::read_stashed_image,
@@ -507,10 +466,12 @@ pub fn run() {
             take_startup_files,
             take_pending_open_files,
             recovery::cache_recovery_image,
+            recovery::cache_recovery_document_image,
             recovery::write_recovery_snapshot,
             recovery::list_recovery_snapshots,
             recovery::read_recovery_snapshot,
-            recovery::delete_recovery_snapshot
+            recovery::delete_recovery_snapshot,
+            external_link::open_external_link
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

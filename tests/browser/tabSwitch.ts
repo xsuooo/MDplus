@@ -75,7 +75,9 @@ function parsedDocument(editor: RenderedDOM) {
   return doc;
 }
 function toggleSource() {
-  const button = document.querySelector<HTMLButtonElement>('button[aria-label="切换源码模式"]');
+  const button = document.querySelector<HTMLButtonElement>(
+    'button[aria-label="切换 Markdown 模式"]',
+  );
   check(button, 'Source mode toggle is missing');
   button.click();
 }
@@ -86,7 +88,7 @@ function input(source: HTMLTextAreaElement, text: string) {
 
 export async function checkTabSwitches(sourceMode: boolean): Promise<string> {
   await until(() => document.querySelectorAll('[role="tab"]').length === documents.length);
-  await until(() => document.querySelectorAll('.source-textarea').length === documents.length);
+  check(!document.querySelector('.source-textarea'), 'Rich startup mounted hidden source editors');
   await document.fonts.ready;
   await settle();
   const headers = Array.from(document.querySelectorAll<HTMLElement>('[role="tab"]'));
@@ -95,8 +97,22 @@ export async function checkTabSwitches(sourceMode: boolean): Promise<string> {
     await until(
       () =>
         header.classList.contains('active') &&
-        document.querySelector<RenderedDOM>('.editor-tab.active .ProseMirror')?.pmViewDesc?.node,
+        document.querySelector<RenderedDOM>('.editor-tab.active[data-ready="true"] .ProseMirror')
+          ?.pmViewDesc?.node,
     );
+  }
+  check(!document.querySelector('.source-textarea'), 'Visiting rich tabs mounted source editors');
+  for (const [index, header] of headers.entries()) {
+    header.click();
+    await until(() => header.classList.contains('active'));
+    toggleSource();
+    await until(() => document.querySelector('.source-editor:not([hidden]) .source-textarea'));
+    check(
+      document.querySelectorAll('.source-textarea').length === index + 1,
+      'Visiting source mounted extra drafts',
+    );
+    toggleSource();
+    await until(() => !document.querySelector('.source-editor:not([hidden])'));
   }
   await settle();
   const panels = Array.from(document.querySelectorAll<HTMLElement>('.editor-tab'));

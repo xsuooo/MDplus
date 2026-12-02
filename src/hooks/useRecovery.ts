@@ -2,30 +2,21 @@ import { isTauri } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { showMessage } from '../lib/dialog';
 import { basename } from '../lib/fileOps';
-import { prepareImageReferences } from '../lib/imageOps';
-import { scheduleImagePreparation } from '../lib/imagePreparation';
 import {
-  clearRecovery,
+  deleteSnapshot,
   listRecovery,
   prepareRecovery,
-  scheduleRecovery,
+  scheduleSnapshot,
   type RecoveryEntry,
   type RecoveryStatus,
 } from '../lib/recovery';
 import type { Tab } from '../lib/types';
 
-import type { DocumentSession } from './useDocumentSession';
+import { useImagePreparation } from './useImagePreparation';
+import type { Workspace } from './useWorkspace';
 
-export function useRecovery(session: DocumentSession) {
-  const {
-    tabs,
-    tabsRef,
-    contentGenerations,
-    saveGenerations,
-    imagePreparations,
-    resolveContent,
-    addTab,
-  } = session;
+export function useRecovery(workspace: Workspace) {
+  const { tabs, tabsRef, tabRuntime, tabEpoch, resolveContent, addTab } = workspace;
   const alive = useRef(true);
   const restoring = useRef(new Map<string, Promise<void>>());
   useEffect(() => {
@@ -37,59 +28,14 @@ export function useRecovery(session: DocumentSession) {
   const [recoveryEntries, setRecoveryEntries] = useState<RecoveryEntry[]>([]);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [recoveryStates, setRecoveryStates] = useState<Record<string, RecoveryStatus>>({});
-  // Input coalesces staged reads; save/export flush the exact current source.
-  const prepareCurrentImages = useCallback(
-    (id: string, defer = false): Promise<boolean> => {
-      const tab = tabsRef.current.find((candidate) => candidate.id === id);
-      if (!tab) return Promise.resolve(false);
-      const path = tab.path,
-        revision = tab.diskRevision;
-      const version = contentGenerations.current[id] ?? 0;
-      const content = resolveContent(tab);
-      const pending = imagePreparations.current[id];
-      if (
-        pending?.version === version &&
-        pending.content === content &&
-        pending.path === path &&
-        pending.revision === revision
-      ) {
-        if (!defer) void pending.flush();
-        return pending.promise;
-      }
-      pending?.cancel();
-      const work = scheduleImagePreparation(async () => {
-        const prepared = path ? await prepareImageReferences(id, content, path) : null;
-        try {
-          const current = tabsRef.current.find((candidate) => candidate.id === id);
-          return (
-            !!current &&
-            current.path === path &&
-            current.diskRevision === revision &&
-            (contentGenerations.current[id] ?? 0) === version &&
-            resolveContent(current) === content &&
-            (prepared?.commit() ?? true)
-          );
-        } finally {
-          await prepared?.dispose();
-        }
-      });
-      const promise = work.promise.finally(() => {
-        if (imagePreparations.current[id]?.promise === promise)
-          delete imagePreparations.current[id];
-      });
-      imagePreparations.current[id] = { ...work, version, content, path, revision, promise };
-      if (!defer) void work.flush();
-      return promise;
-    },
-    [contentGenerations, imagePreparations, resolveContent, tabsRef],
-  );
+  const prepareCurrentImages = useImagePreparation(workspace);
 
   const recoveryInitialized = useRef(false);
-  const protectDraft = useCallback(
+  const saveRecoverySnapshot = useCallback(
     (tab: Tab) => {
       const current = tabsRef.current.find((candidate) => candidate.id === tab.id);
       if (!current) return;
-      scheduleRecovery(
+      scheduleSnapshot(
         { ...current, markdown: resolveContent(current) },
         (status) => {
           if (tabsRef.current.some((candidate) => candidate.id === current.id)) {
@@ -103,12 +49,12 @@ export function useRecovery(session: DocumentSession) {
     },
     [prepareCurrentImages, resolveContent, tabsRef],
   );
-  const cleanRecovery = useCallback(
+  const deleteRecoverySnapshot = useCallback(
     async (id: string) => {
-      const generation = contentGenerations.current[id];
+      const generation = tabRuntime.current[id]?.contentVersion;
       try {
-        await clearRecovery(id);
-        if (contentGenerations.current[id] === generation) {
+        await deleteSnapshot(id);
+        if (tabRuntime.current[id]?.contentVersion === generation) {
           setRecoveryStates((previous) => ({ ...previous, [id]: 'idle' }));
         }
         return true;
@@ -117,7 +63,7 @@ export function useRecovery(session: DocumentSession) {
         return false;
       }
     },
-    [contentGenerations],
+    [tabRuntime],
   );
 
   // Preserve disk-diverged buffers even when no new keystroke made them dirty.
@@ -128,10 +74,10 @@ export function useRecovery(session: DocumentSession) {
     for (const tab of tabs) {
       if (!tab.preserveLocal) continue;
       retained.add(tab.id);
-      if (!retainedLocalIds.current.has(tab.id)) protectDraft(tab);
+      if (!retainedLocalIds.current.has(tab.id)) saveRecoverySnapshot(tab);
     }
     retainedLocalIds.current = retained;
-  }, [tabs, protectDraft]);
+  }, [tabs, saveRecoverySnapshot]);
 
   const refreshRecovery = useCallback(async () => {
     try {
@@ -162,13 +108,13 @@ export function useRecovery(session: DocumentSession) {
       const pending = restoring.current.get(id);
       if (pending) return pending;
       if (tabsRef.current.some((tab) => tab.id === id)) return Promise.resolve();
-      const lifetime = saveGenerations.current[id] ?? 0;
+      const lifetime = tabEpoch(id);
       const operation = (async () => {
         const prepared = await prepareRecovery(id);
         try {
           if (
             !alive.current ||
-            (saveGenerations.current[id] ?? 0) !== lifetime ||
+            tabEpoch(id) !== lifetime ||
             tabsRef.current.some((tab) => tab.id === id)
           )
             return;
@@ -176,9 +122,11 @@ export function useRecovery(session: DocumentSession) {
           // No await may separate them: a stale read must not reset a live cache.
           if (!prepared.commit()) return;
           const snapshot = prepared.snapshot;
+          const stem = basename(snapshot.title).replace(/\.md$/i, '');
+          const title = snapshot.originalPath ? stem : stem.replace(/(?: \(恢复\))+$/, '');
           addTab(
             {
-              title: `${basename(snapshot.title).replace(/\.md$/i, '')} (恢复).md`,
+              title: `${title} (恢复).md`,
               path: null,
               isNew: true,
               content: snapshot.markdown,
@@ -200,7 +148,7 @@ export function useRecovery(session: DocumentSession) {
       void operation.then(finish, finish);
       return operation;
     },
-    [addTab, saveGenerations, tabsRef],
+    [addTab, tabEpoch, tabsRef],
   );
 
   const handleRecoveryRemoved = useCallback((id: string) => {
@@ -208,8 +156,8 @@ export function useRecovery(session: DocumentSession) {
   }, []);
   return {
     prepareCurrentImages,
-    protectDraft,
-    cleanRecovery,
+    saveRecoverySnapshot,
+    deleteRecoverySnapshot,
     refreshRecovery,
     handleRestore,
     recoveryEntries,

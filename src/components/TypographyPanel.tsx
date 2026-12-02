@@ -10,6 +10,7 @@ import { isComposingEvent } from '../lib/shortcuts';
 import { normalizeEditorWidth, type EditorWidth } from '../lib/editorWidth';
 import { Presence } from '../lib/presence';
 import { IconClose } from './icons';
+import { APPEARANCES, type Appearance } from '../lib/appearance';
 
 export function TypographyPanel({
   bodyFont,
@@ -18,6 +19,8 @@ export function TypographyPanel({
   onCodeFont,
   editorWidth,
   onEditorWidth,
+  appearance = 'folio',
+  onAppearance,
 }: {
   bodyFont: BodyFont;
   codeFont: CodeFont;
@@ -25,12 +28,13 @@ export function TypographyPanel({
   onCodeFont: (font: CodeFont) => void;
   editorWidth: EditorWidth;
   onEditorWidth: (width: EditorWidth) => void;
+  appearance?: Appearance;
+  onAppearance?: (appearance: Appearance) => void;
 }) {
   const [open, setOpen] = useState(false);
   const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const selectedCode = CODE_FONTS.find((font) => font.id === codeFont)!;
   const close = () => {
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
@@ -64,13 +68,13 @@ export function TypographyPanel({
         aria-expanded={open}
         aria-controls={open ? 'typography-panel' : undefined}
         aria-haspopup="dialog"
-        title="设置正文宽度与字体"
+        title="设置视觉风格、正文宽度与字体"
         onClick={() => setOpen((value) => !value)}
       >
         <span className="statusbar-typography-mark" aria-hidden="true">
           Aa
         </span>
-        <span className="statusbar-label">排版</span>
+        <span className="statusbar-label">外观</span>
       </button>
       <Presence present={open}>
         <div
@@ -94,8 +98,7 @@ export function TypographyPanel({
         >
           <div className="typography-head">
             <div>
-              <h3 id="typography-title">排版设置</h3>
-              <p>调整正文宽度、界面和代码字体</p>
+              <h3 id="typography-title">排版与外观</h3>
             </div>
             <button
               className="toolbar-btn toolbar-btn-icon"
@@ -106,14 +109,40 @@ export function TypographyPanel({
             </button>
           </div>
           <div className="typography-content">
+            <fieldset className="typography-group appearance-group">
+              <legend className="typography-label">视觉风格</legend>
+              <div className="appearance-options">
+                {APPEARANCES.map((style) => (
+                  <button
+                    type="button"
+                    key={style.id}
+                    className="appearance-option"
+                    aria-label={`视觉风格：${style.name}`}
+                    aria-pressed={appearance === style.id}
+                    title={style.description}
+                    disabled={!onAppearance}
+                    onClick={() => onAppearance?.(style.id)}
+                  >
+                    <span
+                      className={`appearance-preview appearance-preview-${style.id}`}
+                      aria-hidden="true"
+                    />
+                    <span className="appearance-option-name">
+                      <span>{style.name}</span>
+                      <span aria-hidden="true">{appearance === style.id ? '✓' : '↗'}</span>
+                    </span>
+                    <span className="appearance-option-label">{style.label}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="appearance-caption">
+                三种视觉语言，同一个写作空间。浅色与深色仍可独立切换。
+              </p>
+            </fieldset>
             <fieldset className="typography-group">
               <legend className="typography-label">正文宽度</legend>
-              <p className="typography-description" id="editor-width-scope">
-                居中保留阅读留白；铺满让独立成段的图片随正文变宽。
-              </p>
               <select
                 aria-label="正文宽度"
-                aria-describedby="editor-width-scope"
                 value={editorWidth}
                 onChange={(event) => onEditorWidth(normalizeEditorWidth(event.target.value))}
               >
@@ -125,13 +154,9 @@ export function TypographyPanel({
               <label id="body-font-label" className="typography-label" htmlFor="body-font">
                 界面与正文字体
               </label>
-              <p className="typography-description" id="body-font-scope">
-                用于菜单、标题与正文；不影响代码。
-              </p>
               <select
                 id="body-font"
                 aria-label="界面与正文字体"
-                aria-describedby="body-font-scope"
                 value={bodyFont}
                 onChange={(event) => onBodyFont(normalizeBodyFont(event.target.value))}
               >
@@ -142,17 +167,14 @@ export function TypographyPanel({
                 ))}
               </select>
               <div className="typography-preview-body" role="group" aria-label="正文排版预览">
-                <p>把注意力留给内容，让文字自然呼吸。</p>
+                <p>用文字记录想法。</p>
                 <p>
-                  <strong>清晰重点 Bold</strong> · <em>轻柔强调 Italic</em>
+                  <strong>重点</strong> 与 <em>强调</em>
                 </p>
               </div>
             </section>
-            <fieldset className="typography-group" aria-describedby="code-font-scope">
-              <legend className="typography-label">源码与代码字体</legend>
-              <p className="typography-description" id="code-font-scope">
-                用于源码、代码块、行内代码和快捷键。
-              </p>
+            <fieldset className="typography-group">
+              <legend className="typography-label">Markdown 和代码字体</legend>
               <div className="font-options">
                 {CODE_FONTS.map((font) => (
                   <label
@@ -165,46 +187,24 @@ export function TypographyPanel({
                       value={font.id}
                       checked={font.id === codeFont}
                       aria-label={font.label}
-                      aria-describedby={`${font.id}-description`}
                       onChange={() => onCodeFont(font.id)}
                     />
                     <span className="font-option-content">
-                      <span className="font-option-heading">
-                        <strong>{font.purpose}</strong>
-                        <span className="font-option-state" aria-hidden="true">
-                          {font.id === codeFont ? '使用中' : ''}
-                        </span>
-                      </span>
                       <span className="font-option-name">{font.label}</span>
                       <code
                         className="font-option-sample"
                         style={{ fontFamily: `${font.family}, var(--font-mono)` }}
                         aria-hidden="true"
                       >
-                        {'0O 1Il  != !== =>\n// 中文注释，阅读节奏'}
+                        {'0O 1Il  != =>  // 中文注释'}
                       </code>
-                      <span className="font-option-description" id={`${font.id}-description`}>
-                        {font.description}
-                      </span>
                     </span>
                   </label>
                 ))}
               </div>
             </fieldset>
-            <details className="typography-note">
-              <summary>字体与离线使用说明</summary>
-              <p>
-                字体内置，离线可用；不会安装到系统。系统文件对话框和打印窗口仍使用 Windows
-                字体。文楷使用真实 Medium 字重强调；斜体可由浏览器合成。
-              </p>
-            </details>
           </div>
-          <div className="typography-footer">
-            <p role="status">
-              当前代码：<strong>{selectedCode.purpose}</strong>
-            </p>
-            <span>选择会自动记住</span>
-          </div>
+          <div className="typography-footer">设置自动保存，仅影响显示。</div>
         </div>
       </Presence>
     </div>

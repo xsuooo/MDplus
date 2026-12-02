@@ -1,9 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CloseConfirmModal } from './components/CloseConfirmModal';
-import { EditorTab } from './components/EditorTab';
-import { IconBrand } from './components/icons';
+import { Welcome } from './components/Welcome';
 import { MediaViewer } from './components/MediaViewer';
-import { NewFileModal } from './components/NewFileModal';
 import { OutlinePanel } from './components/OutlinePanel';
 import { RecentMenu } from './components/RecentMenu';
 import { RecoveryModal } from './components/RecoveryModal';
@@ -11,8 +9,9 @@ import { SearchBar } from './components/SearchBar';
 import { SettingsNotice } from './components/SettingsNotice';
 import { SessionRestoreNotice } from './components/SessionRestoreNotice';
 import { ImageDropNotice } from './components/ImageDropNotice';
+import { ImageStashNotice } from './components/ImageStashNotice';
 import { ShortcutModal } from './components/ShortcutModal';
-import { SourceEditor } from './components/SourceEditor';
+import { SourceEditorTab } from './components/SourceEditor';
 import { StatusBar } from './components/StatusBar';
 import { TabBar } from './components/TabBar';
 import { Toolbar } from './components/Toolbar';
@@ -20,11 +19,14 @@ import { useDocumentClose } from './hooks/useDocumentClose';
 import { useDocumentExport } from './hooks/useDocumentExport';
 import { useDocumentFiles } from './hooks/useDocumentFiles';
 import { useDocumentSave } from './hooks/useDocumentSave';
-import { useDocumentSession } from './hooks/useDocumentSession';
+import { useWorkspace } from './hooks/useWorkspace';
 import { useEditorView } from './hooks/useEditorView';
+import { useSourceOutline } from './hooks/useSourceOutline';
+import { useTypography } from './hooks/useTypography';
 import { useExternalChanges } from './hooks/useExternalChanges';
 import { useImageDrop } from './hooks/useImageDrop';
 import { usePreferences } from './hooks/usePreferences';
+import { useAppearance } from './hooks/useAppearance';
 import { useRecovery } from './hooks/useRecovery';
 import { useWindowLifecycle } from './hooks/useWindowLifecycle';
 import type { MediaPreview } from './lib/media';
@@ -33,9 +35,8 @@ import type { SourceEditorApi } from './lib/sourceEditorApi';
 import { showMessage } from './lib/dialog';
 import { errorMessage } from './lib/errors';
 import { readOutlineWidth, writeOutlineWidth } from './lib/outlineWidth';
-import { pathKey } from './lib/pathIdentity';
-import { displayPath } from './lib/pathDisplay';
-import { resolveDocumentLink } from './lib/documentLinks';
+import { pathKey } from './lib/paths';
+import { externalLinkUrl, openExternalLink, resolveDocumentLink } from './lib/documentLinks';
 import { Presence } from './lib/presence';
 import {
   createShortcutIndex,
@@ -47,9 +48,16 @@ import { startupView } from './lib/startup';
 import { cycleTabIndex, type TabWheelDirection } from './lib/tabWheel';
 import './styles/global.css';
 import './styles/workflow.css';
+import './styles/studio.css';
+import './styles/welcome.css';
+
+const EditorTab = lazy(() =>
+  import('./components/EditorTab').then(({ EditorTab }) => ({ default: EditorTab })),
+);
 
 export default function App() {
-  const session = useDocumentSession();
+  const { appearance, changeAppearance } = useAppearance();
+  const workspace = useWorkspace();
   const sourceApis = useRef<Record<string, SourceEditorApi>>({});
   const imageDropHandler = useRef<
     | ((paths: readonly string[], position: { x: number; y: number }) => Promise<ImageDropResult>)
@@ -89,7 +97,7 @@ export default function App() {
     changeOutlineOpen,
     changeShortcuts,
     changeSourcePreference,
-  } = usePreferences(session.setSourceMode);
+  } = usePreferences(workspace.setSourceMode);
   const {
     tabs,
     activeId,
@@ -97,20 +105,17 @@ export default function App() {
     searchOpen,
     setSearchOpen,
     activeTab,
-    editorRegistry,
-    blockedExternalMtime,
-    sourceRegistry,
-    sourceRewrites,
+    tabRuntime,
+    isAutoSavePaused,
     selectTab,
     registerSource,
     resolveContent,
-  } = session;
+  } = workspace;
   const [mediaPreview, setMediaPreview] = useState<MediaPreview | null>(null);
   useEffect(() => {
     setMediaPreview(null);
   }, [activeId, sourceMode]);
   const [outlineWidth, setOutlineWidth] = useState(readOutlineWidth);
-  const [newModalOpen, setNewModalOpen] = useState(false);
   const [recentMenuOpen, setRecentMenuOpen] = useState(false);
   // 快捷键表先用默认值渲染,启动后由已保存的绑定覆盖,避免首帧闪断
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -129,40 +134,41 @@ export default function App() {
     retrySessionFailures,
     sessionRestoreBusy,
     sessionController,
-  } = useDocumentFiles(session, { onImageDrop: routeImageDrop });
+  } = useDocumentFiles(workspace, { onImageDrop: routeImageDrop });
   const handleDocumentLink = useCallback(
     async (tabId: string, href: string) => {
-      const tab = session.tabsRef.current.find((candidate) => candidate.id === tabId);
+      const tab = workspace.tabsRef.current.find((candidate) => candidate.id === tabId);
       if (!tab) return;
       try {
+        // Web addresses leave the app; only relative Markdown links open as tabs.
+        if (externalLinkUrl(href)) {
+          await openExternalLink(href);
+          return;
+        }
         const link = await resolveDocumentLink(href, tab.path);
         const opened = await openFileFromPath(link.path);
         if (opened && link.hasFragment)
-          await showMessage('已打开文稿，未定位到标题；当前暂不支持链接中的标题锚点。');
+          await showMessage('文档已打开，暂时无法跳到链接指定的标题。可在目录中查找。');
       } catch (error) {
         await showMessage(errorMessage(error), 'error');
       }
     },
-    [session.tabsRef, openFileFromPath],
+    [workspace.tabsRef, openFileFromPath],
   );
   const { persistWindowState, windowReady } = useWindowLifecycle(
     preferencesReady && recentFilesReady,
   );
-  const recovery = useRecovery(session);
-  useExternalChanges(session, recovery);
+  const recovery = useRecovery(workspace);
+  useExternalChanges(workspace, recovery);
   const { doSave, scheduleAutoSave, handleSave, handleSaveAs, savingId } = useDocumentSave(
-    session,
+    workspace,
     recovery,
     setRecentFiles,
   );
+  const { bodyFont, codeFont, editorWidth, changeBodyFont, changeCodeFont, changeEditorWidth } =
+    useTypography(workspace);
   const {
     editorAreaRef,
-    bodyFont,
-    codeFont,
-    editorWidth,
-    changeBodyFont,
-    changeCodeFont,
-    changeEditorWidth,
     handleTabUpdate,
     handleEditorActivity,
     registerEditor,
@@ -171,44 +177,42 @@ export default function App() {
     handleRedo,
     toggleSourceMode,
     handleSourceChange,
-    jumpToOutline,
-    outlineItems,
-    outlineStatus,
-  } = useEditorView(session, recovery, scheduleAutoSave, changeSourcePreference, outlineOpen);
+  } = useEditorView(workspace, recovery, scheduleAutoSave, changeSourcePreference);
+  const { outlineItems, outlineStatus, jumpToOutline } = useSourceOutline(workspace, outlineOpen);
   const {
     handle: dropImages,
     pick: pickImages,
     picking: pickingImage,
     progress: imageDropProgress,
-  } = useImageDrop(session, getSourceApi);
+  } = useImageDrop(workspace, getSourceApi);
   imageDropHandler.current = dropImages;
   const undoActiveView = useCallback(() => {
-    const current = session.currentView.current;
+    const current = workspace.currentView.current;
     if (current.sourceMode && current.activeId) sourceApis.current[current.activeId]?.undo();
     else handleUndo();
-  }, [session.currentView, handleUndo]);
+  }, [workspace.currentView, handleUndo]);
   const redoActiveView = useCallback(() => {
-    const current = session.currentView.current;
+    const current = workspace.currentView.current;
     if (current.sourceMode && current.activeId) sourceApis.current[current.activeId]?.redo();
     else handleRedo();
-  }, [session.currentView, handleRedo]);
+  }, [workspace.currentView, handleRedo]);
   const handleSessionRestoreChange = useCallback(
     (enabled: boolean) => {
       void changeSessionRestore(enabled).catch((error) => {
-        void showMessage(`无法保存会话恢复设置：${errorMessage(error)}`, 'error');
+        void showMessage(`无法保存启动设置：${errorMessage(error)}`, 'error');
       });
     },
     [changeSessionRestore],
   );
   const { exporting, handleExportHTML, handleExportPDF } = useDocumentExport(
-    session,
+    workspace,
     recovery,
     bodyFont,
     codeFont,
   );
   const onClosing = useCallback(() => setMediaPreview(null), []);
   const { pendingCloseTab, closeBusy, closeTabRequest, confirmClose, handleWindowClose } =
-    useDocumentClose(session, recovery, doSave, persistWindowState, onClosing, sessionController);
+    useDocumentClose(workspace, recovery, doSave, persistWindowState, onClosing, sessionController);
   const {
     refreshRecovery,
     handleRestore,
@@ -254,7 +258,7 @@ export default function App() {
     (action: ShortcutAction) => {
       switch (action) {
         case 'new':
-          setNewModalOpen(true);
+          createDocument('blank');
           return;
         case 'open':
           void handleOpen();
@@ -266,7 +270,9 @@ export default function App() {
           void handleSaveAs();
           return;
         case 'search':
-          setSearchOpen((v) => !v);
+          if (!activeId) return;
+          setSearchOpen(true);
+          editorAreaRef.current?.querySelector<HTMLInputElement>('.search-input')?.focus();
           return;
         case 'toggleOutline':
           changeOutlineOpen((v) => !v);
@@ -296,6 +302,8 @@ export default function App() {
       changeOutlineOpen,
       closeTabRequest,
       cycleTab,
+      createDocument,
+      editorAreaRef,
       handleExportHTML,
       handleExportPDF,
       handleOpen,
@@ -316,7 +324,7 @@ export default function App() {
       // 输入法组字中(e.key === 'Process' 覆盖部分中文输入法)不响应
       if (isComposingEvent(e) || e.getModifierState('AltGraph')) return;
       // 有模态框/确认对话框打开时不响应
-      if (newModalOpen || shortcutsOpen || pendingCloseTab || recoveryOpen || mediaPreview) return;
+      if (shortcutsOpen || pendingCloseTab || recoveryOpen || mediaPreview) return;
 
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
@@ -342,7 +350,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [
     shortcutIndex,
-    newModalOpen,
     shortcutsOpen,
     pendingCloseTab,
     recoveryOpen,
@@ -363,7 +370,7 @@ export default function App() {
     ? 'idle'
     : savingId === activeTab.id
       ? 'saving'
-      : activeTab.id in blockedExternalMtime.current || activeTab.externalChanged
+      : isAutoSavePaused(activeTab.id) || activeTab.externalChanged
         ? 'paused'
         : activeTab.isNew
           ? 'unsaved'
@@ -384,7 +391,8 @@ export default function App() {
         bindings={shortcuts}
         exporting={exporting}
         onOpen={() => void handleOpen()}
-        onNew={() => setNewModalOpen(true)}
+        onNew={() => createDocument('blank')}
+        onNewExample={() => createDocument('basic')}
         onSave={() => void handleSave()}
         onSaveAs={() => void handleSaveAs()}
         onInsertImage={() => {
@@ -413,13 +421,14 @@ export default function App() {
         onWindowClose={handleWindowClose}
       />
 
+      {view === 'loading' && tabs.length === 0 && <div className="tabbar" aria-hidden="true" />}
       <TabBar
         bindings={shortcuts}
         tabs={tabs}
         activeId={activeId}
         onSelect={selectTab}
         onClose={closeTabRequest}
-        onNew={() => setNewModalOpen(true)}
+        onNew={() => createDocument('blank')}
         onWheelSwitch={cycleTab}
       />
 
@@ -428,6 +437,8 @@ export default function App() {
         progress={imageDropProgress}
         onDismiss={() => setImageDropResult(null)}
       />
+
+      <ImageStashNotice tabId={activeId} />
 
       <div className="app-body">
         <Presence present={outlineOpen}>
@@ -457,68 +468,44 @@ export default function App() {
           {view === 'loading' ? (
             <div className="startup-placeholder" aria-hidden="true" />
           ) : view === 'welcome' ? (
-            <div className="welcome">
-              <div className="welcome-logo" aria-hidden="true">
-                <IconBrand size={72} />
-              </div>
-              <p className="welcome-kicker">Markdown 工作台</p>
-              <h1>开始一个文档</h1>
-              <p className="welcome-sub">新建空白文档,或继续编辑最近打开的文件。</p>
-              <div className="welcome-actions">
-                <button className="btn btn-primary" onClick={() => setNewModalOpen(true)}>
-                  新建文档
-                </button>
-                <button className="btn" onClick={() => void handleOpen()}>
-                  打开文件
-                </button>
-              </div>
-              {openRecents.length > 0 && (
-                <div className="welcome-recents">
-                  <div className="welcome-recents-title">最近打开</div>
-                  {openRecents.slice(0, 5).map((f) => (
-                    <button
-                      key={f.path}
-                      className="welcome-recent-item"
-                      title={displayPath(f.path)}
-                      aria-label={`${f.name}，${displayPath(f.path)}`}
-                      onClick={() => void openFileFromPath(f.path)}
-                    >
-                      <span>{f.name}</span>
-                      <span className="welcome-recent-path">
-                        {displayPath(f.path).replace(/[^\\/]+$/, '')}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-              <p className="welcome-drop-hint">也可以把 Markdown 文件拖进窗口打开</p>
-            </div>
+            <Welcome
+              recents={openRecents}
+              onNew={() => createDocument('blank')}
+              onOpen={() => void handleOpen()}
+              onExample={() => createDocument('basic')}
+              onRecent={(path) => void openFileFromPath(path)}
+            />
           ) : (
-            tabs.map((tab) => (
-              <EditorTab
-                key={tab.id}
-                tabId={tab.id}
-                initialContent={tab.initialContent}
-                active={tab.id === activeId}
-                sourceMode={tab.id === activeId && sourceMode}
-                onUpdate={handleTabUpdate}
-                onActivity={handleEditorActivity}
-                onRegister={registerEditor}
-                onImagePaste={handleImagePaste}
-                onMediaPreview={setMediaPreview}
-                onDocumentLink={handleDocumentLink}
-              />
-            ))
+            <Suspense fallback={<div className="startup-placeholder" aria-hidden="true" />}>
+              {tabs.map((tab) => (
+                <EditorTab
+                  key={tab.id}
+                  tabId={tab.id}
+                  initialContent={tab.initialContent}
+                  isNew={tab.isNew}
+                  active={tab.id === activeId}
+                  sourceMode={tab.id === activeId && sourceMode}
+                  onUpdate={handleTabUpdate}
+                  onActivity={handleEditorActivity}
+                  onRegister={registerEditor}
+                  onImagePaste={handleImagePaste}
+                  onMediaPreview={setMediaPreview}
+                  onDocumentLink={handleDocumentLink}
+                />
+              ))}
+            </Suspense>
           )}
 
           <Presence key={activeId} present={Boolean(activeTab) && searchOpen}>
             <SearchBar
               documentId={activeId ?? undefined}
-              editor={!sourceMode && activeId ? (editorRegistry.current[activeId] ?? null) : null}
+              editor={
+                !sourceMode && activeId ? (tabRuntime.current[activeId]?.editor ?? null) : null
+              }
               source={
                 sourceMode && activeTab
                   ? {
-                      input: sourceRegistry.current[activeTab.id] ?? null,
+                      input: tabRuntime.current[activeTab.id]?.sourceInput ?? null,
                       text: resolveContent(activeTab),
                       api: getSourceApi(activeTab.id),
                     }
@@ -529,14 +516,14 @@ export default function App() {
           </Presence>
 
           {tabs.map((tab) => (
-            <SourceEditor
+            <SourceEditorTab
               key={tab.id}
               tabId={tab.id}
               active={tab.id === activeId && sourceMode}
               value={resolveContent(tab)}
               onRegister={registerSource}
               onApi={registerSourceApi}
-              imageRewrites={sourceRewrites.current[tab.id]}
+              imageRewrites={tabRuntime.current[tab.id]?.sourceRewrites}
               onChange={handleSourceChange}
               onClose={toggleSourceMode}
               onImagePaste={handleImagePaste}
@@ -559,6 +546,8 @@ export default function App() {
         onCodeFont={changeCodeFont}
         editorWidth={editorWidth}
         onEditorWidth={changeEditorWidth}
+        appearance={appearance}
+        onAppearance={changeAppearance}
         recoveryStatus={activeId ? recoveryStates[activeId] : undefined}
         onRecovery={() => {
           setRecoveryOpen(true);
@@ -568,15 +557,6 @@ export default function App() {
 
       <Presence present={Boolean(mediaPreview)}>
         {mediaPreview && <MediaViewer media={mediaPreview} onClose={() => setMediaPreview(null)} />}
-      </Presence>
-      <Presence present={newModalOpen}>
-        <NewFileModal
-          onCancel={() => setNewModalOpen(false)}
-          onConfirm={(kind) => {
-            createDocument(kind);
-            setNewModalOpen(false);
-          }}
-        />
       </Presence>
       <Presence present={recoveryOpen}>
         <RecoveryModal
