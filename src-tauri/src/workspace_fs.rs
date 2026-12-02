@@ -57,9 +57,7 @@ fn validate_raw_path(raw: &str) -> Result<(), String> {
 fn is_markdown_file(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
-        })
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
 }
 
 fn should_skip_dir(name: &str) -> bool {
@@ -207,10 +205,8 @@ mod tests {
 
     #[test]
     fn lists_only_markdown_files_and_skips_ignored_directories() {
-        let dir = std::env::temp_dir().join(format!(
-            "mdplus-workspace-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("mdplus-workspace-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("notes")).unwrap();
         fs::create_dir_all(dir.join("node_modules/pkg")).unwrap();
