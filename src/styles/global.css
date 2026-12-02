@@ -557,6 +557,10 @@ summary {
   background: var(--bg-hover);
   color: var(--text);
 }
+.tabbar-new svg {
+  display: block;
+  flex-shrink: 0;
+}
 
 /* ---------- 主体布局 ---------- */
 .app-body {

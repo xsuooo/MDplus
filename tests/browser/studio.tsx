@@ -279,10 +279,19 @@ async function runTabsFit(testCase: StudioCase): Promise<string> {
       tab.querySelector<HTMLButtonElement>('.tab-close')!.click();
       await until(() => !tab.isConnected);
     }
-    const gap =
-      document.querySelector('.tabbar-new')!.getBoundingClientRect().left -
-      short.getBoundingClientRect().right;
+    const newButton = document.querySelector<HTMLButtonElement>('.tabbar-new')!;
+    const newBox = newButton.getBoundingClientRect();
+    const shortBox = short.getBoundingClientRect();
+    const gap = newBox.left - shortBox.right;
     check(gap >= 0 && gap <= 10, `New tab button floats away from the only file: ${gap}px`);
+    const tabCenter = (shortBox.top + shortBox.bottom) / 2;
+    const buttonCenter = (newBox.top + newBox.bottom) / 2;
+    const iconBox = newButton.querySelector('svg')!.getBoundingClientRect();
+    const iconCenter = (iconBox.top + iconBox.bottom) / 2;
+    check(
+      Math.abs(buttonCenter - tabCenter) <= 1.5 && Math.abs(iconCenter - tabCenter) <= 1.5,
+      `New tab button is vertically off-center from tabs: tab=${tabCenter}px button=${buttonCenter}px icon=${iconCenter}px`,
+    );
     return `${testCase}: tabs hug their titles (${widths.map((value) => Math.round(value)).join('/')}px), stay put across activation, unsaved state and all six material/color combinations`;
   } finally {
     root.unmount();

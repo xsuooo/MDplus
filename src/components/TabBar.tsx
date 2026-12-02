@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef } from 'react';
 import type { Tab } from '../lib/types';
 import { TAB_WHEEL_INITIAL, wheelStep, type TabWheelDirection } from '../lib/tabWheel';
-import { IconClose } from './icons';
+import { IconClose, IconPlus } from './icons';
 import { displayPath } from '../lib/paths';
 import { formatActionShortcuts, type ShortcutBindings } from '../lib/shortcuts';
 
@@ -189,7 +189,7 @@ export const TabBar = memo(function TabBar({
         title={`新建文档${newShortcut ? ` (${newShortcut})` : ''}`}
         aria-label="新建文档"
       >
-        +
+        <IconPlus size={14} strokeWidth={1.8} aria-hidden="true" />
       </button>
     </div>
   );

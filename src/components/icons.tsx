@@ -128,6 +128,12 @@ export const IconClose = (p: IconProps) => (
   </svg>
 );
 
+export const IconPlus = (p: IconProps) => (
+  <svg {...base(p.size, p)}>
+    <path d="M12 5v14M5 12h14" />
+  </svg>
+);
+
 export const IconMinimize = (p: IconProps) => (
   <svg {...base(p.size, p)}>
     <path d="M5 12h14" />

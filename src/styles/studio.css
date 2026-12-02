@@ -368,11 +368,11 @@ html[data-theme='dark'] .tabbar {
   flex-basis: 24px;
 }
 .tabbar-new {
-  width: 32px;
-  height: 32px;
-  margin-left: 6px;
+  align-self: flex-end;
+  width: 30px;
+  height: 30px;
+  margin: 0 0 2px 6px;
   color: var(--text-muted);
-  font-weight: 400;
 }
 
 .outline {
