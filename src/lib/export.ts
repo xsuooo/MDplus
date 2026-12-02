@@ -355,6 +355,77 @@ const RICH_INLINE_STYLES: Record<string, string> = {
   img: 'max-width:100%;height:auto;border-radius:4px;',
 };
 
+function extractStructuredPlainText(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return node.textContent ?? '';
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return '';
+  const el = node as HTMLElement;
+  const tag = el.tagName.toLowerCase();
+
+  if (tag === 'br') return '\n';
+  if (tag === 'hr') return '\n\n---\n\n';
+  if (tag === 'img') {
+    const alt = el.getAttribute('alt')?.trim();
+    return alt ? `[${alt}]` : '';
+  }
+  if (tag === 'pre') {
+    const code = (el.textContent ?? '').replace(/\r\n/g, '\n').replace(/\n+$/, '');
+    return code ? `\n\n${code}\n\n` : '';
+  }
+  if (tag === 'table') {
+    const rows: string[] = [];
+    for (const row of el.querySelectorAll('tr')) {
+      const cells = Array.from(row.children)
+        .filter((cell) => {
+          const cellTag = cell.tagName.toLowerCase();
+          return cellTag === 'th' || cellTag === 'td';
+        })
+        .map((cell) =>
+          Array.from(cell.childNodes)
+            .map(extractStructuredPlainText)
+            .join('')
+            .replace(/\s+/g, ' ')
+            .trim(),
+        );
+      if (cells.length) rows.push(cells.join('\t'));
+    }
+    return rows.length ? `\n\n${rows.join('\n')}\n\n` : '';
+  }
+  if (tag === 'ul' || tag === 'ol') {
+    const items = Array.from(el.children)
+      .filter((child) => child.tagName.toLowerCase() === 'li')
+      .map((item) =>
+        Array.from(item.childNodes)
+          .map(extractStructuredPlainText)
+          .join('')
+          .replace(/\n{2,}/g, '\n')
+          .trim(),
+      )
+      .filter(Boolean);
+    return items.length ? `\n\n${items.join('\n')}\n\n` : '';
+  }
+
+  const inner = Array.from(el.childNodes).map(extractStructuredPlainText).join('');
+  if (
+    tag === 'h1' ||
+    tag === 'h2' ||
+    tag === 'h3' ||
+    tag === 'h4' ||
+    tag === 'h5' ||
+    tag === 'h6' ||
+    tag === 'p' ||
+    tag === 'blockquote' ||
+    tag === 'div' ||
+    tag === 'section' ||
+    tag === 'article'
+  ) {
+    const trimmed = inner.replace(/^\n+|\n+$/g, '');
+    return trimmed ? `\n\n${trimmed}\n\n` : '';
+  }
+  return inner;
+}
+
 /**
  * Build clipboard-ready inline-styled HTML and plain text for pasting into Feishu,
  * Yuque, WeChat MP, Word, or email clients that strip `<style>` tags.
@@ -388,7 +459,10 @@ export async function buildRichClipboardPayload(
     });
   }
   const html = `<section style="font-family:-apple-system,'Segoe UI','Microsoft YaHei',sans-serif;font-size:15px;line-height:1.75;color:#344054;">${content.innerHTML}</section>`;
-  const text = (content.textContent ?? '').trim();
+  const text = extractStructuredPlainText(content)
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
   return { html, text };
 }
 

@@ -137,10 +137,10 @@ describe('tab bar desktop interactions', () => {
 });
 
 describe('rich clipboard HTML builder', () => {
-  it('inlines styles on headings, code blocks and tables for external paste targets', async () => {
+  it('inlines styles on headings, code blocks and tables and preserves plain-text block breaks', async () => {
     const content = document.createElement('div');
     content.innerHTML =
-      '<h1>标题</h1><p>段落与<code>inline</code></p><blockquote><p>引用</p></blockquote><pre><code data-language="ts">const a = 1;</code></pre><table><thead><tr><th>列</th></tr></thead><tbody><tr><td>值</td></tr></tbody></table>';
+      '<h1>标题</h1><p>段落与<code>inline</code></p><ul><li>第一项</li><li>第二项</li></ul><blockquote><p>引用</p></blockquote><pre><code data-language="ts">const a = 1;\nconst b = 2;</code></pre><table><thead><tr><th>列1</th><th>列2</th></tr></thead><tbody><tr><td>值1</td><td>值2</td></tr></tbody></table>';
     const { html, text } = await buildRichClipboardPayload({
       title: '测试',
       content,
@@ -153,7 +153,23 @@ describe('rich clipboard HTML builder', () => {
     expect(html).toContain('<blockquote style="');
     expect(html).toContain('<pre style="');
     expect(html).toContain('<table style="');
-    expect(text).toContain('标题');
-    expect(text).toContain('const a = 1;');
+    expect(text).toBe(
+      [
+        '标题',
+        '',
+        '段落与inline',
+        '',
+        '第一项',
+        '第二项',
+        '',
+        '引用',
+        '',
+        'const a = 1;',
+        'const b = 2;',
+        '',
+        '列1\t列2',
+        '值1\t值2',
+      ].join('\n'),
+    );
   });
 });
